@@ -89,7 +89,7 @@ The rules that keep it honest:
 
 **Where it landed** (the 17 sets on record): Typhlosion is special from 9 angles, including peak against Koga's rematch
 party and *the best Typhlosion that knows Extrasensory and Thunder Punch* (#9 of the 150 sets that keep them). Tyranitar,
-already the peak, picks up 4 more. Dragonite isn't special yet on the whole road (86%), but it 2HKOs all 7 opponents nobody else on its
+already the peak, picks up 4 more. Dragonite isn't special yet on the whole road (86%), but it 2HKOs all 4 opponents nobody else on its
 team does. Crobat's place on the team is its one angle. Six builds (Infernape, Weavile, Empoleon, Gengar, Scizor and the
 proposed Snorlax) earn none: Weavile's idea angles land at 92% against the 93% bar.
 

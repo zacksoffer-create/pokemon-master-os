@@ -269,7 +269,8 @@ function fitGroup(ps) {   // per species: the strongest hit, and every trainer w
     var x = g[k]; x.n++; if (p.pct > x.p.pct) x.p = p; p.r.X.trainers.forEach(function (t) { if (x.tr.indexOf(t) < 0) x.tr.push(t); }); });
   return order.map(function (k) { return g[k]; });
 }
-function fitHit(p) { return p.pct >= 100 ? 'a one-hit KO' : Math.round(p.pct) + '% of its HP per hit'; }
+function fitPct(x) { return Math.min(99, Math.round(x)) + '%'; }   // under 100 never rounds up to look like a one-hit KO
+function fitHit(p) { return p.pct >= 100 ? 'a one-hit KO' : fitPct(p.pct) + ' of its HP per hit'; }
 /* ---- the angles (D-087): every other way it's peak or special, in words ---- */
 var FIT_ANGLE_FAMILY = [['shines', 'Where it shines', ['fight', 'reach', 'power', 'first', 'walls']], ['team', 'For your team', ['team', 'threats', 'place']],
   ['idea', 'Your idea, at its best', ['signature', 'yourway', 'kind', 'road']], ['whole', 'Measured whole', ['plain', 'craft']]];
@@ -287,9 +288,10 @@ function fitFights(list) {   // one row per trainer: "Koga" and "Koga (rematch)"
   });
   return order.map(function (k) { return g[k]; }).sort(function (p, q) { return (q.marquee - p.marquee) || ((q.verdict === 'peak') - (p.verdict === 'peak')) || (p.share - q.share); });
 }
+function fitSpecies(rs) { var u = {}; rs.forEach(function (r) { u[r.X.species] = 1; }); return Object.keys(u).length; }   // opponents counted as Pokémon, not as parties' copies
 function fitHitList(ps, max) {   // "Muk (Earthquake, 71%), Ariados (Flamethrower, a one-hit KO)"
   var g = fitGroup(ps).sort(function (p, q) { return q.p.pct - p.p.pct; });
-  return g.slice(0, max || 4).map(function (x) { return esc(x.sp) + ' (' + esc(x.p.move) + ', ' + (x.p.pct >= 100 ? 'a one-hit KO' : Math.round(x.p.pct) + '%') + ')'; }).join(', ') + (g.length > (max || 4) ? ' and ' + (g.length - (max || 4)) + ' more' : '');
+  return g.slice(0, max || 4).map(function (x) { return esc(x.sp) + ' (' + esc(x.p.move) + ', ' + (x.p.pct >= 100 ? 'a one-hit KO' : fitPct(x.p.pct)) + ')'; }).join(', ') + (g.length > (max || 4) ? ' and ' + (g.length - (max || 4)) + ' more' : '');
 }
 function fitAngleWords(x, a, whose) {   // {short, title, say}: the chip, the row's title, and the sentence with its numbers
   var sp = esc(a.species), n = a.field.size, of = fitN(x.of || a.of), top = 'top ' + fitTop(x.share || 0) + ' of the ' + of + ' sets it could run';
@@ -306,10 +308,10 @@ function fitAngleWords(x, a, whose) {   // {short, title, say}: the chip, the ro
         say: say + (hits.length ? ' It 2HKOs ' + fitGroup(hits).length + ' of the ' + fitGroup(party).length + ' Pokémon they bring: ' + fitHitList(hits, 4) + '.' : '')};
     }
     case 'team': return {short: 'the team\'s answer', title: 'The team\'s answer',
-      say: 'Your team has ' + x.holes + ' opponents nobody else on it 2HKOs. ' + (x.filled ? sp + ' 2HKOs every one of them' : x.verdict === 'peak' ? 'Against them, no set it could run does more' : 'Against them, ' + top) +
+      say: 'Your team has ' + fitSpecies(a.read.unanswered) + ' opponents nobody else on it 2HKOs. ' + (x.filled ? sp + ' 2HKOs every one of them' : x.verdict === 'peak' ? 'Against them, no set it could run does more' : 'Against them, ' + top) +
         (x.hits.length ? ': ' + fitHitList(x.hits, 4) : '') + '.'};
     case 'threats': return {short: 'the big threats', title: 'The big threats',
-      say: x.size + ' opponents hit three or more of your team super-effectively. It 2HKOs ' + x.hits.length + ' of them, and ' + (x.verdict === 'peak' ? 'no set it could run does more against them.' : 'against them it\'s in the ' + top + '.')};
+      say: fitSpecies(a.read.per.filter(function (r) { return r.threat.length >= 3; })) + ' opponents hit three or more of your team super-effectively. It 2HKOs ' + fitGroup(x.hits).length + ' of them, and ' + (x.verdict === 'peak' ? 'no set it could run does more against them.' : 'against them it\'s in the ' + top + '.')};
     case 'place': return {short: 'its place on the team', title: 'Its place on the team',
       say: x.types.map(function (t, i) { return esc(t) + ' hits ' + esc(join(x.weak[i])) + ' super-effectively'; }).join('; ') + '. ' + sp + ' is the only one on the team that resists ' + (x.types.length > 1 ? 'both' : 'it') + '. That one\'s a call you made when you built the team.'};
     case 'reach': return {short: 'reach', title: 'Reach', say: 'It 2HKOs ' + x.mine + ' of the ' + n + ' opponents. ' + (x.verdict === 'peak' ? 'No set it could run reaches more.' : 'Only the ' + top + ' reach as many.')};
