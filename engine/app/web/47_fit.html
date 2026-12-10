@@ -2,7 +2,9 @@
 /* ===== The Fit Lab's pages (docs/FIT_LAB.md) ====================================================================
    #/fit                 the six teams: pick a member
    #/fit/you             what your choices say: your style, read from your own sets, for you to confirm or correct
-   #/fit/<game>/<Sp>     the advisor: what's yours (must-haves, a nature), and the fit for this team, with why
+   #/fit/<game>/<Sp>     your build: what makes it special, if it's good (Zack, December 2026: "instead of telling you
+                         how to optimize, make you feel like the build you built is special if its good")
+   #/fit/<game>/<Sp>/tinker   the advisor: what's yours (must-haves, a nature), and the fit for this team, with why
    Nothing here writes canon (D-063): your must-haves stay in this browser, your answers about your style go to the
    Answers tab, and a fit you like is a Showdown paste you take to the builder yourself. */
 var FIT_STYLE_OPTS = [['That\'s me', 1, 'forest'], ['Partly', 0.5, 'gold'], ['Not me', 0, 'ember']];
@@ -39,7 +41,7 @@ function fitOppList(ps, max) {   // opponents, grouped by species: "Dragonite ×
   (ps || []).forEach(function (p) { var X = p.r ? p.r.X : p.X, k = X.species; if (!g[k]) { g[k] = {n: 0, tr: [], pct: 0}; order.push(k); }
     g[k].n++; X.trainers.forEach(function (t) { if (g[k].tr.indexOf(t) < 0) g[k].tr.push(t); }); g[k].pct = Math.max(g[k].pct, p.pct || 0); });
   var shown = order.slice(0, max || 99).map(function (k) { var x = g[k];
-    return '<span title="' + esc(x.tr.join(', ')) + '">' + esc(k) + (x.n > 1 ? ' ×' + x.n : '') + '</span>'; });
+    return '<span title="' + esc(fitWho(x.tr)) + '">' + esc(k) + (x.n > 1 ? ' ×' + x.n : '') + '</span>'; });
   return shown.join(', ') + (order.length > shown.length ? ' and ' + (order.length - shown.length) + ' more' : '');
 }
 function fitMoveChip(gen, m) { var mi = Fit.info(gen, m); return mi ? typeBadge(mi.type) + ' <b>' + esc(m) + '</b>' : '<b>' + esc(m) + '</b>'; }
@@ -52,10 +54,10 @@ route(/^\/fit\/?$/, function () {
     return Promise.all(JOURNEYS.map(function (g) { return fitTeam(g, r[0]); })).then(function (tm) { var by = {}; JOURNEYS.forEach(function (g, i) { by[g] = tm[i]; }); return [r[0], r[1], by]; });
   }).then(function (r) {
     var FP = r[0], ans = r[1], TEAMS = r[2], T = FP.style.tendencies, done = T.filter(function (t) { return ans['STYLE-' + t.id]; }).length;
-    var head = '<div class="eyebrow">The Fit Lab</div><h1 style="margin:4px 0 6px">What fits, and why</h1>' +
-      '<p class="lede">Pick a member and tell it what\'s non-negotiable: a move it has to know, a nature. The Lab reads the other five, the big fights of that game ' +
-      'and the way you build, and comes back with the set that does the most for this team: what each move is there for, what your must-haves cost or earn, ' +
-      'and what you give up against the set you have now.</p>';
+    var head = '<div class="eyebrow">The Fit Lab</div><h1 style="margin:4px 0 6px">What makes your build special</h1>' +
+      '<p class="lede">Pick a member. The Lab measures the build you built against every set it could run on this team, and if it\'s good, it tells you why: ' +
+      'what only it does, its big moments against the Champion and Red, the moves nothing it learns would do better, and how it\'s built like you build. ' +
+      'If you want to see what else it could run, there\'s a Tinker tab.</p>';
     var you = card('Your style, read from your own sets', '<p class="small" style="margin:0 0 8px">' + esc(FP.style.read_from.yours) + ' of the ' + esc(FP.style.read_from.sets) +
       ' sets on record are yours. Read together, they say seven things about how you build. The Lab leans on each one by as much as you confirm it.</p>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap">' + T.map(function (t) { var a = ans['STYLE-' + t.id], o = a && FIT_STYLE_OPTS.filter(function (x) { return x[0] === a.text; })[0];
@@ -67,11 +69,13 @@ route(/^\/fit\/?$/, function () {
       return card(GAME_NAME[g], '<div class="fitteam">' + tm.members.map(function (m) {
         var s = m.set;
         return '<a class="fitmem" href="#/fit/' + g + '/' + encodeURIComponent(m.species) + '">' + portrait(m.species, 56) + '<b>' + esc(m.species) + '</b><span class="tiny muted">' +
-          (s ? (s.yours === false ? 'someone else\'s proposal' : esc(s.source)) : 'no set on record') + '</span></a>'; }).join('') + '</div>' +
+          (s ? (s.yours === false ? 'someone else\'s proposal' : esc(s.source)) : 'no set on record') + '</span><span class="fitsealchip" data-fitseal="' + g + '|' + esc(m.species) + '">' + (s && s.moves && s.moves.length ? '<span class="tiny muted">measuring…</span>' : '') + '</span></a>'; }).join('') + '</div>' +
         (t.thesis && tm.source === 'canon' ? '<p class="tiny muted" style="margin:8px 0 0">The team\'s thesis: ' + esc(t.thesis) + '</p>' : ''),
         {eyebrow: tm.source === 'app' ? 'Your team, as saved in the app' : 'No team saved here yet: the canon register\'s six, from before the fresh start', id: 'fit-team-' + g});
     }).join('');
-    return head + '<div style="margin-top:14px">' + you + '</div><div class="eyebrow" style="margin:18px 0 8px">Step two: pick a member</div>' + teams;
+    after(function (page) { setTimeout(function () { fitSeals(page, FP, ans, TEAMS); }, 50); });
+    return head + '<div style="margin-top:14px">' + you + '</div><div class="eyebrow" style="margin:18px 0 8px">Step two: pick a member</div>' +
+      '<p class="small muted" style="margin:-2px 0 10px">Each build is measured against every set it could run. ★ special: within 13% of the best of them, and the page says what it does that nothing else does. Not yet: the page says what already works, and the one move between it and special.</p>' + teams;
   });
 }, 'The Fit Lab', '#/fit');
 
@@ -120,7 +124,7 @@ route(/^\/fit\/you\/?$/, function () {
 
 /* ---- #/fit/<game>/<Species> ---- */
 function fitState(game, sp) { return Object.assign({must: [], nature: '', allow: [], field: 'all', team: ''}, store('fit:' + game + ':' + sp) || {}); }
-route(/^\/fit\/(crystal|firered|emerald|platinum|heartgold|soulsilver)\/([^/?]+)\/?$/, function (game, sp) {
+route(/^\/fit\/(crystal|firered|emerald|platinum|heartgold|soulsilver)\/([^/?]+)\/tinker\/?$/, function (game, sp) {
   return Promise.all([fitReady(), fitAnswers()]).then(function (r) {
     var FP = r[0], ans = r[1];
     return fitTeam(game, FP).then(function (team) {
@@ -139,7 +143,7 @@ route(/^\/fit\/(crystal|firered|emerald|platinum|heartgold|soulsilver)\/([^/?]+)
         (set.moves ? '<div class="small" style="margin-top:6px">Its set now: ' + fitSetLine(gen, set) + (set.nature ? ' · ' + esc(set.nature) : ' · nature open') +
           ' <span class="tiny muted">(' + esc(set.yours === false ? 'someone else\'s proposal, ' + set.source : set.source) + ')</span></div>' : '<div class="small muted" style="margin-top:6px">No set on record: the Lab fits it from scratch.</div>') +
         (set.proposal ? '<div class="tiny muted">The July 14 review proposed ' + esc(set.proposal.moves.join(', ')) + '; that was never yours, so the Lab compares against your own sheet.</div>' : '') +
-        '</div></div>';
+        '</div></div>' + fitTabs(game, sp, 'tinker');
       var opts = learn.map(function (m) { return '<option value="' + esc(m) + '">' + esc(m) + (how[m] ? ' · ' + esc(how[m]) : '') + '</option>'; }).join('');
       var natOpts = gen >= 3 ? '<option value="">Let the Lab choose</option>' + Object.keys(Fit.NATURE).sort().map(function (n) {
         var x = Fit.NATURE[n]; return '<option value="' + n + '"' + (st.nature === n ? ' selected' : '') + '>' + n + (x[0] ? ' (+' + Fit.STAT_WORD[x[0]] + ', −' + Fit.STAT_WORD[x[1]] + ')' : ' (neutral)') + '</option>'; }).join('') : '';
@@ -188,7 +192,7 @@ route(/^\/fit\/(crystal|firered|emerald|platinum|heartgold|soulsilver)\/([^/?]+)
       return head + '<div class="grid" style="margin-top:14px"><div class="c4">' + yours + '</div><div class="c8" id="fitout"><div class="empty">Reading the team, the fights and your style…</div></div></div>';
     });
   });
-}, function (game, sp) { return 'The Fit Lab · ' + sp; }, '#/fit');
+}, function (game, sp) { return 'The Fit Lab · ' + sp + ' · tinker'; }, '#/fit');
 function fitPickFrom(moves, st, gen, save) {
   openDrawer('<div class="eyebrow">Its set now</div><h2 style="margin:6px 0 10px">Which of these does it have to keep?</h2>' + moves.map(function (m) {
     return '<label class="fitruled"><input type="checkbox" value="' + esc(m) + '"' + (st.must.indexOf(m) >= 0 ? ' checked' : '') + '> ' + fitMoveChip(gen, m) + '</label>'; }).join('') +
@@ -197,6 +201,155 @@ function fitPickFrom(moves, st, gen, save) {
     var picked = Array.prototype.map.call(document.querySelectorAll('#din input:checked'), function (x) { return x.value; });
     closeDrawer(); save({must: st.must.filter(function (m) { return moves.indexOf(m) < 0; }).concat(picked).slice(0, 4)});
   };
+}
+
+/* ---- #/fit/<game>/<Species>: your build, and what makes it special ---- */
+function fitTabs(game, sp, on) {
+  var base = '#/fit/' + game + '/' + encodeURIComponent(sp);
+  return '<div class="fittabs"><a class="' + (on === 'build' ? 'on' : '') + '" href="' + base + '">Your build</a><a class="' + (on === 'tinker' ? 'on' : '') + '" href="' + base + '/tinker">Tinker with it</a></div>';
+}
+function fitN(n) { return Number(n).toLocaleString('en-US'); }
+function fitTop(t) { var p = t * 100; return p < 1 ? '1%' : p < 10 ? p.toFixed(1).replace(/\.0$/, '') + '%' : Math.round(p) + '%'; }
+var FIT_STYLE_SAY = {reliable: 'Every attack lands, every time', priority: 'A move that goes first', mixed: 'Mixed, on a nature that spares both attacks',
+  sustain: 'It heals itself', pressure: 'It makes their choices costly', defining: 'A move it only has because of you', no_choice: 'Never locked in'};
+function fitAppraiseOpts(game, sp, set, team, ans, FP, st) {
+  return {game: game, species: sp, weights: fitWeights(ans, FP), team: team.source === 'app' ? team.members : null,
+    rejected: Object.keys((set || {}).ruled_out || {}), field: (st && st.field) || 'all'};
+}
+route(/^\/fit\/(crystal|firered|emerald|platinum|heartgold|soulsilver)\/([^/?]+)\/?$/, function (game, sp) {
+  return Promise.all([fitReady(), fitAnswers()]).then(function (r) {
+    var FP = r[0], ans = r[1];
+    return fitTeam(game, FP).then(function (team) {
+      var st = fitState(game, sp);
+      if (st.team === 'canon' && team.source === 'app') team = {source: 'canon', members: (FP.teams[game] || {}).members || [], app: true};
+      else if (team.source === 'app') team.app = true;
+      var me = team.members.filter(function (m) { return m.species === sp; })[0];
+      if (!me) return '<div class="notice">' + esc(sp) + ' isn\'t on your ' + esc(GAME_NAME[game]) + ' team. <a class="link" href="#/fit">Pick a member →</a></div>';
+      var set = me.set || {}, gen = Fit.GEN[game], mates = team.members.filter(function (m) { return m.species !== sp; });
+      var head = '<div class="eyebrow"><a class="link" href="#/fit">The Fit Lab</a> · ' + esc(GAME_NAME[game]) + '</div>' +
+        '<div class="fithead">' + portrait(sp, 96) + '<div style="flex:1"><h1 style="margin:2px 0 4px">' + (set.yours === false ? 'The proposed ' : 'Your ') + esc(sp) + '</h1>' +
+        '<div class="small muted">On your ' + esc(GAME_NAME[game]) + ' team with ' + mates.map(function (m) { return '<a class="link" href="#/fit/' + game + '/' + encodeURIComponent(m.species) + '">' + esc(m.species) + '</a>'; }).join(', ') +
+        ' · ' + (team.source === 'app' ? 'your team as saved in the app' : 'the canon register\'s six, from before the fresh start') +
+        (team.app ? ' · <a class="link" href="javascript:void 0" data-fitteam="' + (team.source === 'app' ? 'canon' : '') + '">use ' + (team.source === 'app' ? 'the canon register\'s six' : 'your team in the app') + '</a>' : '') + '</div></div></div>' +
+        fitTabs(game, sp, 'build');
+      if (!set.moves || !set.moves.length) return head + '<div class="notice" style="margin-top:14px"><span>No moves on record for it yet. Build it in <a class="link" href="#/pokemon">Your Pokémon</a> and this page reads it, or <a class="link" href="#/fit/' + game + '/' + encodeURIComponent(sp) + '/tinker">see what the Lab would run</a>.</span></div>';
+      after(function (page) {
+        page.addEventListener('click', function (e) {
+          var t = e.target.closest('[data-fitteam]'); if (t) { st.team = t.getAttribute('data-fitteam'); store('fit:' + game + ':' + sp, st); nav(NAVI.hash, true); return; }
+          var c = e.target.closest('[data-fitcopy]'); if (c) labCopyText(S.fitPaste || '');
+        });
+        setTimeout(function () {
+          var out = page.querySelector('#fitshow'); if (!out) return;
+          try {
+            var t0 = Date.now(), a = Fit.appraise(fitAppraiseOpts(game, sp, set, team, ans, FP, st));
+            if (!a) { out.innerHTML = '<div class="notice">The Lab couldn\'t read this set.</div>'; return; }
+            a.ms = Date.now() - t0;
+            out.innerHTML = fitShowcase(a, set, FP, ans);
+          } catch (err) { out.innerHTML = '<div class="notice">Something went wrong measuring it: ' + esc(err && err.message || err) + '</div>'; console.error(err); }
+        }, 30);
+      });
+      return head + '<div id="fitshow" style="margin-top:14px"><div class="empty">Measuring it against every set it could run…</div></div>';
+    });
+  });
+}, function (game, sp) { return 'The Fit Lab · ' + sp; }, '#/fit');
+
+function fitWho(tr) {   // "Karen, Karen (rematch)" reads as "Karen, both times"
+  return tr.filter(function (t) { var m = /^(.*) \(rematch\)$/.exec(t); return !(m && tr.indexOf(m[1]) >= 0); })
+    .map(function (t) { return tr.indexOf(t + ' (rematch)') >= 0 ? t + ', both times' : t; }).join('; ');
+}
+function fitGroup(ps) {   // per species: the strongest hit, and every trainer who brings one
+  var g = {}, order = [];
+  (ps || []).forEach(function (p) { var k = p.r.X.species; if (!g[k]) { g[k] = {sp: k, p: p, tr: [], n: 0}; order.push(k); }
+    var x = g[k]; x.n++; if (p.pct > x.p.pct) x.p = p; p.r.X.trainers.forEach(function (t) { if (x.tr.indexOf(t) < 0) x.tr.push(t); }); });
+  return order.map(function (k) { return g[k]; });
+}
+function fitHit(p) { return p.pct >= 100 ? 'a one-hit KO' : Math.round(p.pct) + '% of its HP per hit'; }
+function fitShowcase(a, set, FP, ans) {
+  var y = a.yours, gen = a.gen, sp = a.species, n = a.field.size, mine = set.yours !== false, Who = mine ? 'Your' : 'This', who = mine ? 'your' : 'this', whose = mine ? 'yours' : 'this one';
+  S.fitPaste = pasteOf({sp: sp, item: y.item, ab: a.ability, ev: y.evs, nat: gen >= 3 ? y.nature : null, mv: y.moves}, gen);
+  var beyond = fitGroup(a.beyond), only = fitGroup(a.only), big = fitGroup(a.marquee).sort(function (p, q) { return q.p.pct - p.p.pct; });
+  var earned = a.keep.filter(function (k) { return k.earns && !k.field; });
+  var pct = Math.floor(a.pctBest * 100 + 1e-9);   // floored: a set just under the bar never shows the bar's number
+  // the headline: one sentence, with the numbers that earn it
+  var why = beyond.length ? 'it 2HKOs ' + join(beyond.slice(0, 3).map(function (x) { return x.sp; })) + ', which the top-scoring set can\'t'
+    : only.length ? 'it\'s the only one on the team that 2HKOs ' + join(only.slice(0, 3).map(function (x) { return x.sp; }))
+    : earned.length >= 2 ? earned.length + ' of its moves can\'t be bettered by anything it learns' : '';
+  var line = a.verdict === 'peak' ? (a.rank === 1 ? 'Nothing ' + esc(sp) + ' can learn does better on this team. Of the ' + fitN(a.of) + ' sets it could run that keep your calls, ' + who + ' set scores highest.'
+      : who.charAt(0).toUpperCase() + who.slice(1) + ' set is #' + a.rank + ' of the ' + fitN(a.of) + ' sets it could run, within ' + (100 - pct) + '% of the very best.')
+    : a.verdict === 'special' ? Who + ' ' + esc(sp) + ' ranks #' + fitN(a.rank) + ' of the ' + fitN(a.of) + ' sets it could run (top ' + fitTop(a.top) + '), ' + pct + '% of the best' + (why ? ', and ' + esc(why) : '') + '.'
+    : 'Not there yet: #' + fitN(a.rank) + ' of the ' + fitN(a.of) + ' sets it could run, ' + pct + '% of the best. Here\'s what already works, and the one move between it and special.';
+  var seal = {peak: ['Peak', 'gold'], special: ['Special', 'gold'], notyet: ['Not yet', '']}[a.verdict];
+  var stats = [['#' + fitN(a.rank) + ' of ' + fitN(a.of), 'sets it could run'], a.rank === 1 ? ['#1', 'nothing scores higher'] : ['top ' + fitTop(a.top), 'of them'], [pct + '%', 'of the best'],
+    [y.reached + ' of ' + n, 'opponents 2HKO\'d'], [String(y.hard), 'one-hit KOs']];
+  var hero = '<section class="card fithero' + (a.verdict === 'notyet' ? ' quiet' : '') + '"><i class="corner tl"></i><i class="corner br"></i><div class="bd">' +
+    '<div class="fitherorow"><div class="fitseal ' + a.verdict + '">' + (a.verdict === 'notyet' ? '' : Art.crest(40)) + '<b>' + seal[0] + '</b></div>' +
+    '<div style="flex:1;min-width:0"><div class="eyebrow">' + (mine ? 'The build you built' : 'The July 14 proposal, not a build of yours') + '</div>' +
+    '<div class="fitset" style="margin:6px 0">' + fitSetLine(gen, y) + '</div>' +
+    '<div class="small muted">' + (gen >= 3 ? esc(y.nature) + (y.natureGiven ? '' : ' (its nature is open: the best for this set)') + ' · ' : '') + esc(y.item || '') + (a.ability && gen >= 3 ? ' · ' + esc(a.ability) : '') + '</div>' +
+    '<p class="fitline">' + line + '</p></div></div>' +
+    '<div class="fitstats">' + stats.map(function (x) { return '<div><b>' + esc(x[0]) + '</b><span>' + esc(x[1]) + '</span></div>'; }).join('') + '</div>' +
+    (!mine ? '<div class="notice" style="margin-top:10px"><span>Someone else proposed this set in the July 14 review. Build your own in the app and this page reads yours.</span></div>' : '') +
+    '</div></section>';
+  // what only it does
+  var own = [];
+  beyond.forEach(function (x) { own.push('<li><b>' + esc(x.sp) + '</b> <span class="tiny muted">(' + esc(fitWho(x.tr)) + ')</span>: ' + esc(x.p.move) + ', ' + fitHit(x.p) + '. The top-scoring set can\'t 2HKO it; ' + whose + ' can.</li>'); });
+  only.forEach(function (x) { own.push('<li><b>' + esc(x.sp) + '</b> <span class="tiny muted">(' + esc(fitWho(x.tr)) + ')</span>: nobody else on the team 2HKOs it. ' + esc(sp) + ' does, with ' + esc(x.p.move) + ' (' + fitHit(x.p) + ').</li>'); });
+  if (a.rank === 1) own.unshift('<li><b>Nothing scores higher.</b> Of every set ' + esc(sp) + ' could run on this team that keeps your calls, this is the one.</li>');
+  if (a.fieldDuty.length) own.push('<li><b>' + esc(join(a.fieldDuty)) + '</b> carries the journey (D-018), so it\'s measured only against sets that carry ' + (a.fieldDuty.length > 1 ? 'them' : 'it') + ' too.</li>');
+  var ownCard = own.length ? card(a.verdict === 'notyet' ? 'What already works' : 'What only ' + whose + ' does', '<ul class="fitlessons">' + own.join('') + '</ul>', {eyebrow: a.verdict === 'notyet' ? 'Worth keeping' : 'Its own', id: 'fit-own', tools: false}) : '';
+  // its big moments: the Champion and Red
+  var bigCard = big.length ? card('Its big moments', '<div class="fitmoments">' + big.slice(0, 6).map(function (x) {
+    return '<div>' + portrait(x.sp, 44) + '<div><b>' + esc(x.sp) + '</b><div class="tiny muted">' + esc(fitWho(x.tr.filter(function (t) { return Fit.MARQUEE.test(t); }))) + '</div>' +
+      '<div class="small">' + esc(x.p.move) + ': ' + fitHit(x.p) + '</div></div></div>'; }).join('') + '</div>' +
+    (y.hard ? '<div class="small" style="margin-top:8px">' + y.hard + ' one-hit KOs across the ' + n + ' opponents, level for level.</div>' : ''),
+    {eyebrow: 'Against the Champion and Red', id: 'fit-big', tools: false}) : '';
+  // every move and its job
+  var jobs = card('Every move, and its job', y.moves.map(function (m) {
+    var mi = Fit.info(gen, m), j = y.jobs[m], k = a.keep.filter(function (x) { return x.move === m; })[0] || {}, u = y.utils.filter(function (x) { return x.move === m; })[0];
+    var tag = k.field ? chip('the journey\'s move', 'ice') : k.earns ? chip('nothing it learns does this better', 'forest') : '';
+    var body = Fit.isAttack(mi) ? (j && j.all.length ? 'The best hit ' + who + ' set has on ' + j.all.length + ' of ' + n + (j.hard ? ', a one-hit KO on ' + j.hard : '') + ': ' + fitOppList(j.all, 7) + '.' +
+        (j.unanswered.length ? ' <span style="color:var(--forest-3)">Nobody else on the team hits ' + fitOppList(j.unanswered, 4) + ' this hard.</span>' : '')
+        : 'The second answer: it\'s there for when the first meets an ability, a switch or a miss.')
+      : u && u.why ? esc(u.why.charAt(0).toUpperCase() + u.why.slice(1)) + '.' : u ? {support: 'Support: it does a job for the team that no hit does.', hazard: 'Chips everything that comes in.', recovery: 'Keeps it in the fight.', status: 'Takes an opponent out of the fight.'}[u.role] || 'A status move it carries.'
+      : k.field ? 'It\'s on the set for the journey.' : 'A status move it carries.';
+    return '<div class="fitjob"><div>' + fitMoveChip(gen, m) + ' ' + tag + '<span class="tiny muted"> · ' + esc(a.how[m] || '') + '</span></div><div class="small">' + body + '</div></div>';
+  }).join(''), {eyebrow: 'Move by move', id: 'fit-movejobs', tools: false});
+  // built like you build, and the story in it
+  var styleC = a.style.filter(function (id) { return FIT_STYLE_SAY[id]; }).map(function (id) {
+    var t = FP.style.tendencies.filter(function (x) { return x.id === id; })[0], ansd = ans['STYLE-' + id];
+    return '<div class="fitstyle"><b>' + esc(id === 'defining' && !mine ? 'A move that takes work to get' : FIT_STYLE_SAY[id]) + '</b><span class="tiny muted">' + esc(t ? t.title : '') + (ansd ? ' · you said: ' + esc(ansd.text) : '') + '</span></div>'; }).join('');
+  var work = y.moves.filter(function (m) { return /egg move|tutor/.test(a.how[m] || ''); });
+  var story = work.length ? '<p class="small" style="margin:10px 0 0">' + (work.length === 1 ? 'One of its moves took work: ' : work.length + ' of its moves took work: ') +
+    join(work.map(function (m) { return '<b>' + esc(m) + '</b> (' + esc(a.how[m]) + ')'; })) + '. ' + (work.some(function (m) { return /egg/.test(a.how[m]); }) ? 'No ' + esc(sp) + ' knows an egg move unless someone breeds it in.' : '') + '</p>' : '';
+  var styleCard = styleC || story ? card(mine ? 'Built like you build' : 'How it lines up with the way you build', '<div class="fitstyles">' + styleC + '</div>' + story + '<div class="tiny muted" style="margin-top:8px"><a class="link" href="#/fit/you">What your choices say →</a></div>', {eyebrow: 'Yours', id: 'fit-style', tools: false}) : '';
+  // not yet: the one move
+  var one = '';
+  if (a.verdict === 'notyet' && a.oneMove && a.oneMove.alt) {
+    var np = Math.round(a.oneMove.alt.total / a.best.total * 100);
+    one = card('One move from special', '<div class="small">Swap <b>' + esc(a.oneMove.move) + '</b> for <b>' + esc(a.oneMove.swap) + '</b> (' + esc((a.oneMove.alt && FP.how[a.game] && (FP.how[a.game][sp] || {})[a.oneMove.swap]) || '') + ') and it measures ' + np + '% of the best' +
+      (np >= Math.round(a.bar * 100) ? ': special.' : '.') + '</div><div class="tiny muted" style="margin-top:6px">That\'s the only change this page will suggest. <a class="link" href="#/fit/' + a.game + '/' + encodeURIComponent(sp) + '/tinker">Tinker with it →</a></div>',
+      {eyebrow: 'The gap, and only the gap', id: 'fit-one', tools: false});
+  }
+  var w = a.weights;
+  var method = card('How it\'s measured', '<ul class="small fitev">' +
+    '<li>The yardstick: every four-move set from ' + esc(sp) + '\'s strongest moves (yours always among them), one Hidden Power each' + (a.rejected.length ? ', none of the moves you\'ve ruled out (' + esc(join(a.rejected)) + ')' : '') + (a.fieldDuty.length ? ', each carrying ' + esc(join(a.fieldDuty)) + ' for the journey' : '') + ': ' + fitN(a.of) + ' sets.</li>' +
+    '<li>Each is scored the way the Tinker tab scores a fit: against the ' + n + ' opponents of the big fights, level for level, weighted toward the ones the rest of the team can\'t handle, by your style.</li>' +
+    '<li>Special means within ' + Math.round((1 - a.bar) * 100) + '% of the best of them; peak means nothing scores higher (or within 2%). The bar doesn\'t move to make anyone feel good.</li>' +
+    '<li>"The top-scoring set" is ' + esc(a.best.moves.join(', ')) + (gen >= 3 ? ' (' + esc(a.best.nature) + ')' : '') + '.</li>' +
+    '<li>Your style, as you\'ve confirmed it: ' + FP.style.tendencies.map(function (t) { return esc(t.title) + ': ' + (w[t.id] === 1 ? 'fully' : w[t.id] === 0 ? 'not at all' : 'half'); }).join('; ') + '.</li></ul>' +
+    '<div class="tiny muted">Measured in ' + a.ms + ' ms. <button type="button" class="btn xs" data-fitcopy="1">Copy the set as a Showdown paste</button></div>', {eyebrow: 'The bar, in plain words', id: 'fit-measure'});
+  return hero + ownCard + bigCard + one + jobs + styleCard + method;
+}
+function fitSeals(page, FP, ans, TEAMS) {   // the home page: each member's seal, one at a time, so the page stays live
+  var q = [];
+  JOURNEYS.forEach(function (g) { (TEAMS[g].members || []).forEach(function (m) { if (m.set && m.set.moves && m.set.moves.length) q.push([g, m]); }); });
+  (function next() {
+    var x = q.shift(); if (!x || !document.body.contains(page)) return;
+    var el = page.querySelector('[data-fitseal="' + x[0] + '|' + x[1].species + '"]');
+    try { var a = Fit.appraise(fitAppraiseOpts(x[0], x[1].species, x[1].set, TEAMS[x[0]], ans, FP, fitState(x[0], x[1].species)));
+      if (el && a) el.innerHTML = a.verdict === 'notyet' ? chip('not yet', '') : chip(a.verdict === 'peak' ? '★ peak' : '★ special', 'gold'); } catch (e) { console.error(e); }
+    setTimeout(next, 20);
+  })();
 }
 
 /* ---- the read, as a page ---- */

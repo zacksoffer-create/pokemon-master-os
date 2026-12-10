@@ -3700,8 +3700,9 @@ class Organism(unittest.TestCase):
 
 
 class FitLab(unittest.TestCase):
-    """The Fit Lab (docs/FIT_LAB.md): fit/style.py reads your style from your own past sets (not anyone's proposals), and
-    the browser's advisor (app/web/46_fit.html, run in node by app/test_fit.mjs) fits a member to its team, the game's big
+    """The Fit Lab (docs/FIT_LAB.md): fit/style.py reads your style from your own past sets (not anyone's proposals); the
+    browser's engine (app/web/46_fit.html, run in node by app/test_fit.mjs) measures your build against every set it could
+    run and says what makes it special if it's good (D-086), and its advisor fits a member to its team, the game's big
     fights and that style. Written once, in the browser: no Python twin, so no parity test (D-085)."""
     @classmethod
     def setUpClass(cls):

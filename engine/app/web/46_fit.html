@@ -91,7 +91,7 @@ var Fit = (function () {
     'Sleep Talk': ['support', 0.5], 'Sunny Day': ['support', 1], 'Rain Dance': ['support', 1], 'Sandstorm': ['support', 1], 'Hail': ['support', 1],
     'Pain Split': ['recovery', 4], 'Trick Room': ['support', 0.5], 'Tailwind': ['support', 2], 'Magic Coat': ['support', 1], 'Knock Off': ['support', 3]};
   var SETUP = {'Swords Dance': {atk: 2}, 'Dragon Dance': {atk: 1, spe: 1}, 'Nasty Plot': {spa: 2}, 'Calm Mind': {spa: 1}, 'Bulk Up': {atk: 1},
-    'Agility': {spe: 2}, 'Rock Polish': {spe: 2}, 'Curse': {atk: 1}, 'Belly Drum': {atk: 6}, 'Growth': {spa: 1}, 'Tail Glow': {spa: 2}};
+    'Agility': {spe: 2}, 'Rock Polish': {spe: 2}, 'Curse': {atk: 1, def: 1, spe: -1}, 'Belly Drum': {atk: 6}, 'Growth': {spa: 1}, 'Tail Glow': {spa: 2}};
   var TYPE_ITEM = {Fire: 'Charcoal', Water: 'Mystic Water', Grass: 'Miracle Seed', Electric: 'Magnet', Ice: 'NeverMeltIce', Fighting: 'Black Belt',
     Poison: 'Poison Barb', Ground: 'Soft Sand', Flying: 'Sharp Beak', Psychic: 'TwistedSpoon', Bug: 'SilverPowder', Rock: 'Hard Stone',
     Ghost: 'Spell Tag', Dragon: 'Dragon Fang', Dark: 'BlackGlasses', Steel: 'Metal Coat', Normal: 'Silk Scarf'};
@@ -283,7 +283,7 @@ var Fit = (function () {
     if (role === 'recovery') {
       var v = base * bf * (0.6 + 0.8 * (w.sustain || 0));
       if (mi.name === 'Rest' && !has(set, 'Sleep Talk')) v *= 0.8;
-      why = bf >= 1.1 ? 'a bulky body, so healing buys real time' : bf <= 0.8 ? 'a frail body: healing buys little' : 'average bulk';
+      why = bf >= 1.1 ? 'a bulky body, so healing buys real time' : bf <= 0.8 ? 'a frail body: healing buys little' : 'average bulk: healing buys it a few more turns';
       return {role: role, v: v, why: why};
     }
     if (role === 'status') {
@@ -306,7 +306,7 @@ var Fit = (function () {
     if (ctx.st[key]) return ctx.st[key];
     var st = calc(ctx.P.bs, nat, spread(kind, ctx.P.bs), 31, ctx.gen);
     if (boost) {
-      var b = SETUP[boost], st2 = Object.assign({}, st), stage = function (n) { return n >= 6 ? 4 : (2 + n) / 2; };
+      var b = SETUP[boost], st2 = Object.assign({}, st), stage = function (n) { return n >= 6 ? 4 : n >= 0 ? (2 + n) / 2 : 2 / (2 - n); };   // Curse slows you down
       Object.keys(b).forEach(function (k) { st2[k] = Math.floor(st[k] * stage(b[k])); });
       st = st2;
     }
@@ -354,13 +354,14 @@ var Fit = (function () {
       var tabs = attacks.map(function (a) { return table(ctx, w, kind, nat, null, a); }), reach = reachOf(ctx, tabs, w), gain = 0;
       if (setup && attacks.length) {
         var tabs2 = attacks.map(function (a) { return table(ctx, w, kind, nat, setup.name, a); });
-        gain = Math.max(0, reachOf(ctx, tabs2, w) - reach) * (setup.name === 'Belly Drum' ? 0.35 : 0.5);
+        // a boost costs a turn you have to live through: counted at a fifth, more with your pressure and on a bulky body
+        gain = Math.max(0, reachOf(ctx, tabs2, w) - reach) * (0.2 + 0.15 * (w.pressure || 0)) * clamp(((P.bs.hp + (P.bs.def + P.bs.spd) / 2) / 2) / 85, 0.6, 1.4) * (setup.name === 'Belly Drum' ? 0.7 : 1);
       }
       var total = reach + gain + flat;
       if (!best || total > best.total) best = {nat: nat, tabs: tabs, reach: reach, gain: gain, total: total};
     });
     var u2 = utils.slice();
-    if (setup) u2.unshift({move: setup.name, role: 'setup', v: best.gain, why: 'after one ' + setup.name + ', its hits are worth ' + r1(best.gain * 2) + ' points more (half counted: it costs a turn)'});
+    if (setup) u2.unshift({move: setup.name, role: 'setup', v: best.gain, why: 'what one ' + setup.name + ' adds to its hits, counted at a fraction: it costs a turn you have to live through'});
     var out = {moves: moves.slice(), nature: best.nat, evs: evs, stats: statsOf(ctx, kind, best.nat, null), kind: kind, reach: best.reach, utils: u2, extra: extra,
       total: best.total, per: keepPer ? [] : null, hard: 0, reached: 0, walled: 0, by: {}, attacks: attacks.map(function (a) { return a.name; })};
     ctx.read.per.forEach(function (r, i) {
@@ -381,13 +382,18 @@ var Fit = (function () {
     if (has(learn, 'Hidden Power')) HP_TYPES.forEach(function (t) { learn.push('Hidden Power ' + t); });
     if (has(learn, 'Return')) learn = learn.filter(function (n) { return n !== 'Frustration'; });   // the same move; Return is the friendly one
     learn = learn.filter(function (n) { return !has(banned, n) && !has(must, n); });
-    var atk = [], util = [];
+    var atk = [], util = [], utilN = [];
     learn.forEach(function (n) {
       var mi = info(gen, n); if (!mi) return;
       if (isAttack(mi)) { var s = score(ctx, [n], null, w); if (s) atk.push({n: n, mi: mi, v: s.total}); }
-      else if (UTIL[mi.name]) { var u = score(ctx, [n].concat(must.length ? must : []), null, w); if (u) util.push({n: n, v: u.total}); }
+      else if (UTIL[mi.name] || SETUP[mi.name]) utilN.push(n);
     });
-    atk.sort(function (a, b) { return b.v - a.v; }); util.sort(function (a, b) { return b.v - a.v; });
+    atk.sort(function (a, b) { return b.v - a.v; });
+    // a status move is shortlisted by what it adds beside the strongest attacks (setup is worth nothing on its own)
+    var base = must.concat(atk.slice(0, 2).map(function (a) { return a.n; }).filter(function (n) { return !has(must, n); })).slice(0, 3);
+    var baseS = base.length ? score(ctx, base, null, w) : null, baseT = baseS ? baseS.total : 0;
+    utilN.forEach(function (n) { var u = score(ctx, base.concat([n]), null, w); if (u) util.push({n: n, v: u.total - baseT}); });
+    util.sort(function (a, b) { return b.v - a.v; });
     var byType = {}, keep = [];
     atk.forEach(function (a) {
       var k = a.mi.type + (a.mi.base === 'Hidden Power' ? '-hp' : '');
@@ -510,13 +516,77 @@ var Fit = (function () {
     if (out.how['Hidden Power']) HP_TYPES.forEach(function (t) { out.how['Hidden Power ' + t] = out.how['Hidden Power ' + t] || out.how['Hidden Power']; });
     return out;
   }
+  /* ---- the appraisal: your build, measured, and what it does that nothing else does ----
+     Zack, December 2026: "instead of telling you how to optimize, make you feel like the build you built is special
+     if its good." The same yardstick as the advisor, turned around: your set is the subject. It's ranked against the
+     strongest sets the Pokémon could run (every four-move set from its best moves, your own always among them), and
+     what's special is what's true: the opponents only it answers on the team, what it reaches that the top-scoring set
+     doesn't, its moments against the Champion and Red, the moves nothing it can learn would do better, and how it's
+     built like you build. "If it's good": the seal is earned (within 13% of the best set that keeps your calls;
+     peak when nothing scores higher); a set that isn't there yet is told what already works and the one move between it and
+     special, nothing more. */
+  var MARQUEE = /Champion|Cynthia|^Red$|^Steven$/;
+  var SPECIAL = 0.87;
+  var FIELD = ['Cut', 'Fly', 'Surf', 'Strength', 'Flash', 'Rock Smash', 'Waterfall', 'Dive', 'Whirlpool', 'Rock Climb', 'Defog'];   // D-018: the journey's moves
+  function appraise(opts) {
+    var w = opts.weights || {}, ctx = context(opts), gen = ctx.gen;
+    var moves = (opts.moves || ctx.current.moves || []).filter(function (m) { return info(gen, m); });
+    if (!moves.length) return null;
+    var nat = opts.nature !== undefined ? opts.nature : (ctx.current.nature || null);
+    if (gen < 3) nat = null;
+    var yours = score(ctx, moves, nat, w, true); yours.jobs = jobs(yours); yours.natureGiven = !!nat;
+    yours.item = opts.item || ctx.current.item || itemFor(yours, ctx.P, gen);
+    // the population: every four-move set from its strongest moves (its own always in) that keeps your calls (no move
+    // you've ruled out) and its field duty (a field move it carries for the journey, D-018, is in every set), one
+    // Hidden Power each
+    var rejected = (opts.rejected || []).filter(function (m) { return !has(moves, m); });
+    var field = moves.filter(function (m) { return has(FIELD, m) && has(opts.fieldMoves || FIELD, m); });
+    var pool = candidates(ctx, field, rejected, w);
+    moves.forEach(function (m) { if (!has(pool, m) && !has(field, m)) pool.push(m); });
+    var hpOk = function (x) { return x.filter(function (n) { return /^Hidden Power/.test(n); }).length <= 1; };
+    var sets = combos(pool, Math.min(4 - field.length, pool.length)).map(function (c) { return field.concat(c); }).filter(hpOk), totals = [], bestS = null, bestT = -1;
+    sets.forEach(function (x) { var r = score(ctx, x, null, w); var t = r ? r.total : -1; totals.push(t); if (t > bestT) { bestT = t; bestS = x; } });
+    var best = score(ctx, bestS, null, w, true); best.jobs = jobs(best);
+    var rank = totals.filter(function (t) { return t > yours.total + 1e-6; }).length + 1, of = totals.length;
+    var dPer = function (a, b) { return diff(a, b); };
+    var beyond = dPer(yours, best).gains;   // what yours 2HKOs that the top-scoring set doesn't
+    var only = (yours.per || []).filter(function (p) { return p.pct >= 50 && p.r.unanswered; });
+    var marquee = (yours.per || []).filter(function (p) { return p.pct >= 50 && p.r.X.trainers.some(function (t) { return MARQUEE.test(t); }); });
+    var ohko = (yours.per || []).filter(function (p) { return p.pct >= 100; });
+    // each move: does anything it can learn do that slot's job better?
+    var keep = moves.map(function (m) {
+      if (has(field, m)) return {move: m, earns: true, field: true, delta: 0, swap: null, alt: null};
+      var others = moves.filter(function (x) { return x !== m; }), alt = search(ctx, others, [m].concat(rejected), w, nat, 1)[0];
+      var delta = alt ? alt.total - yours.total : 0, swap = alt ? alt.moves.filter(function (x) { return !has(moves, x); })[0] : null;
+      return {move: m, earns: delta <= 0.75, delta: delta, swap: swap || null, alt: alt || null};   // nothing it can learn does that slot's job meaningfully better
+    });
+    // built like you build: the tendencies the set itself shows
+    var mis = moves.map(function (m) { return info(gen, m); }), atk = mis.filter(isAttack), hw = (FP.how[ctx.game] || {})[ctx.P.species] || {};
+    var howOf = function (m) { return hw[m] || (/^Hidden Power /.test(m) ? hw['Hidden Power'] : null) || null; };
+    var lowers = nat && NATURE[nat] ? NATURE[nat][1] : null;
+    var style = [];
+    if (atk.length && atk.every(function (a) { return (a.acc || 100) >= 100 && a.cost >= 1 && a.base !== 'Hidden Power'; })) style.push('reliable');
+    if (atk.some(function (a) { return a.priority > 0; })) style.push('priority');
+    if (yours.kind === 'mixed' && (lowers === 'def' || lowers === 'spd')) style.push('mixed');
+    if (yours.utils.some(function (u) { return u.role === 'recovery'; })) style.push('sustain');
+    if (yours.utils.some(function (u) { return u.role === 'status' || u.role === 'setup' || u.role === 'hazard'; })) style.push('pressure');
+    if (moves.some(function (m) { return /egg move|tutor/.test(howOf(m) || ''); })) style.push('defining');
+    if (!/Choice/.test(yours.item || '')) style.push('no_choice');
+    var pctBest = best.total > 0 ? yours.total / best.total : 0, top = rank / of;
+    // the seal is earned: within 13% of the best set that keeps your calls (peak: nothing scores higher, or within 2%)
+    var verdict = rank === 1 || pctBest >= 0.98 ? 'peak' : pctBest >= SPECIAL ? 'special' : 'notyet';
+    var oneMove = keep.filter(function (k) { return !k.earns && k.swap && !k.field; }).sort(function (a, b) { return b.delta - a.delta; })[0] || null;
+    return {game: ctx.game, gen: gen, species: ctx.P.species, ability: ctx.P.ability, field: {size: ctx.X0.length}, read: ctx.read, mates: ctx.mates,
+      yours: yours, best: best, rank: rank, of: of, top: top, pctBest: pctBest, beyond: beyond, lost: dPer(best, yours).gains, only: only, marquee: marquee, ohko: ohko,
+      keep: keep, style: style, fieldDuty: field, rejected: rejected, bar: SPECIAL, how: moves.reduce(function (o, m) { o[m] = howOf(m); return o; }, {}), verdict: verdict, oneMove: oneMove, weights: w, backup: backup(w)};
+  }
   function learnables(game, species) {   // every move it can know in that game, Hidden Power by type
     var L = []; try { L = B.learnable(species, game).slice(); } catch (e) { L = []; }
     if (has(L, 'Hidden Power')) { L = L.filter(function (n) { return n !== 'Hidden Power'; }); HP_TYPES.forEach(function (t) { L.push('Hidden Power ' + t); }); }
     return L.sort();
   }
   function roleOf(name) { return SETUP[name] ? 'setup' : UTIL[name] ? UTIL[name][0] : null; }
-  return {init: init, ready: ready, advise: advise, field: field, info: info, isAttack: isAttack, label: label, learnables: learnables, roleOf: roleOf,
+  return {init: init, ready: ready, advise: advise, appraise: appraise, MARQUEE: MARQUEE, field: field, info: info, isAttack: isAttack, label: label, learnables: learnables, roleOf: roleOf,
     NATURE: NATURE, STAT_WORD: STAT_WORD, GEN: GEN};
 })();
 </script>

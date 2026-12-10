@@ -9,6 +9,49 @@
 >
 > Then: *"yes, read my past choices first then build it."* (D-085)
 
+> And then: *"okay now that you kinda see how to do it that way. i want it to instead of telling you how to optimize,
+> make you feel like the build you built is special if its good."* (D-086)
+
+**Since D-086, each member's page leads with your build** (`#/fit/<game>/<Species>`): measured against every set it
+could run, and if it's good, what makes it special. The advisor below is still there, as the Tinker tab
+(`#/fit/<game>/<Species>/tinker`).
+
+## Your build (D-086)
+
+`Fit.appraise` in `web/46_fit.html`; the page is in `web/47_fit.html`.
+
+**The yardstick.** Every four-move set from the Pokémon's strongest moves (the advisor's shortlist, with your own moves
+always in it), one Hidden Power each, none of the moves you've ruled out, and any field move your set carries for the
+journey (D-018) in every one of them. Each is scored exactly as the advisor scores a fit. Typhlosion: 4,420 sets;
+Tyranitar: 4,845; Crobat, with Fly in all of them: 1,088.
+
+**The seal.** *Special*: within 13% of the best of them. *Peak*: nothing scores higher, or within 2%. *Not yet*:
+anything else. The bar is one number, `SPECIAL = 0.87`, and it doesn't move to make anyone feel good: across the 17 sets
+on record, 1 peak, 9 special, 7 not yet.
+
+**What the page says, all of it measured:**
+
+- the headline: rank, top %, share of the best, and the one thing that's most its own;
+- **what only yours does**: the opponents your set 2HKOs that the top-scoring set doesn't, and the ones nobody else on
+  the team 2HKOs;
+- **its big moments**: its hits on the Champion's and Red's Pokémon (Elite Four rematches included), and its one-hit KOs;
+- **every move and its job**, with *nothing it learns does this better* on a move no replacement beats by more than
+  0.75, and *the journey's move* on a field move;
+- **built like you build**: the tendencies the set itself shows, and the moves that took work (egg and tutor moves);
+- for a set that isn't there yet: **what already works**, and **one move from special** (the single swap that gains
+  most, never a field move): the only change the page suggests;
+- someone else's proposal is measured too, and says so.
+
+The home page puts each member's seal on its tile as it's measured. The builder links to the page for a Pokémon on a
+team (*★ What makes this build special*).
+
+**Where it started:** your January Tyranitar (Earthquake / Dragon Dance / Crunch / Rock Slide) is the peak, #1 of 4,845.
+Your July Typhlosion is special: #241 of 4,420, 91% of the best, and it 2HKOs Lance's Gyarados (Thunder Punch) and
+Karen's Houndoom (Earthquake), which the top-scoring set can't. Crobat isn't yet (75%): Toxic for Brave Bird would make
+it 92%.
+
+## The advisor (the Tinker tab)
+
 The other labs show an idea you already have. This one starts from what's yours (the move that makes it yours, a
 nature) and tells you what fits around it, and why, in sentences.
 
@@ -18,7 +61,8 @@ nature) and tells you what fits around it, and why, in sentences.
 |---|---|
 | `#/fit` | Your style in seven chips, and the six teams. Pick a member. A game with a team saved in the app shows that team; one without shows the canon register's six, labelled as from before the fresh start (D-078). |
 | `#/fit/you` | **What your choices say.** Seven tendencies and three blind spots, read from your own sets, each with its evidence, what it changes in the Lab, and the lesson in it. *That's me / Partly / Not me* on each (saved to Your Calls as `STYLE-<id>`). |
-| `#/fit/<game>/<Species>` | **The advisor.** Left: what's yours (must-have moves, a nature, the moves you've ruled out, the field). Right: the fit, what this read teaches, your must-haves (earning their slot or a cost you've chosen), each move's job, your set against the fit, the price of the moves you ruled out, the sets close behind, the same read without your style, the team around it, egg moves, and the method. |
+| `#/fit/<game>/<Species>` | **Your build** (D-086): what makes it special, if it's good. See below. |
+| `#/fit/<game>/<Species>/tinker` | **The advisor.** Left: what's yours (must-have moves, a nature, the moves you've ruled out, the field). Right: the fit, what this read teaches, your must-haves (earning their slot or a cost you've chosen), each move's job, your set against the fit, the price of the moves you ruled out, the sets close behind, the same read without your style, the team around it, egg moves, and the method. |
 
 Nothing here writes canon (D-063). Must-haves stay in this browser (`bt-fit:<game>:<Species>`); a fit you like is a
 Showdown paste you take to the builder yourself.
@@ -71,9 +115,10 @@ parity test: the post-mortem's point was that rigor ate the fun, and this lab is
 - **Each opponent** counts its best hit, plus a share of the best hit of another type (the second answer).
 - **The team:** an opponent nobody else on the team 2HKOs weighs 2.5; +0.5 if it threatens three or more of the team;
   +0.5 if this member walls it while two or more of the team are weak to it.
-- **Status moves** on the same scale (a point is 1% of the weighted field).
-- **The search:** the top attacks (two per type, three with priority, at most three Hidden Powers, 14 in all) and six
-  status moves; every combination of the open slots (one Hidden Power per set; Return over Frustration), every nature
+- **Status moves** on the same scale (a point is 1% of the weighted field). Setup is what one boost adds to its hits,
+  at a fraction (`0.2 + 0.15 × pressure`, scaled by bulk): it costs a turn you have to live through. Curse slows you.
+- **The search:** the top attacks (two per type, three with priority, at most three Hidden Powers, 14 in all) and the six
+  status moves that add most beside the two strongest attacks; every combination of the open slots (one Hidden Power per set; Return over Frustration), every nature
   that suits the set's shape. Precomputed per nature and move, so a read takes about a second.
 
 **What it says:** the fit (moves, nature, EVs, item, ability, a paste); the few things the read teaches; each must-have

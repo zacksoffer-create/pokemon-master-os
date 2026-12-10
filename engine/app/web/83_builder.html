@@ -617,8 +617,13 @@ function pbWild(b) {
     tags.push('<div class="wtag' + (ready ? ' on' : '') + '"><b>' + esc(Cap.capName(c)) + '</b> <span class="tiny muted">' + esc(a.name) + '</span><div class="tiny">' + esc((ready ? '' : Cap.ORDER_TEXT[x[0]] + ': ') + (r.move ? 'knows ' + r.move + (r.route && r.route !== 'native' ? ' (' + r.route + ')' : '') + '. ' : r.ability ? 'has ' + r.ability + '. ' : '') + (r.source || '')) + '</div></div>'); }); });
   return card('Wilderness tags', (tags.length ? '<div class="wtags">' + tags.join('') + '</div>' : '<div class="tiny muted">No capability on record for it.</div>') +
     '<div class="tiny muted" style="margin-top:8px">What it can do away from battle, for the team in the wild (capability records: moves it knows, its ability, the Pokédex, its body). Bright: it does it now; dim: it would with a move, or it\'s only plausible. <a href="#/survival">The Survival Lab</a></div>' +
-    (PB.id && S.store && S.store.individuals && S.store.individuals[PB.id] ? '<div style="margin-top:10px"><a class="btn sm" href="#/pokemon/' + esc(PB.id) + '/wild">' + esc((S.store.individuals[PB.id].nickname || S.store.individuals[PB.id].species)) + ' in the wild: the animal and its own story →</a></div>' : ''),
+    (PB.id && S.store && S.store.individuals && S.store.individuals[PB.id] ? '<div style="margin-top:10px"><a class="btn sm" href="#/pokemon/' + esc(PB.id) + '/wild">' + esc((S.store.individuals[PB.id].nickname || S.store.individuals[PB.id].species)) + ' in the wild: the animal and its own story →</a></div>' : '') +
+    pbSpecial(),
     {eyebrow: 'Team and wilderness roles · each with why', tools: false});
+}
+function pbSpecial() {   // v2.9 (D-085): on a team, the Fit Lab measures the build and says what makes it special
+  var on = PB.id && typeof Teams !== 'undefined' ? Teams.onTeam(PB.id) : null, ind = on && S.store.individuals[PB.id];
+  return on && ind ? '<div style="margin-top:8px"><a class="btn sm gold" href="#/fit/' + on.game + '/' + encodeURIComponent(ind.species) + '">★ What makes this build special →</a> <span class="tiny muted">(save first: it reads the build as saved)</span></div>' : '';
 }
 function pbHome(b) {   // read in HeartGold, the estate's game, with the world records on this Pokémon (v2.5): the jobs are Blackthorn's
   if (!S.cap) return '';

@@ -1,6 +1,7 @@
 // The Fit Lab's engine (web/46_fit.html, docs/FIT_LAB.md) in node, with the battle engine and the packs:
-// HeartGold Typhlosion with Extrasensory kept must come back as a real fit, every member of every team must read
-// without an error, and a few things that must hold whatever the weights say.
+// HeartGold Typhlosion with Extrasensory kept must come back as a real fit; your builds are appraised (Tyranitar's
+// January set is the peak, Typhlosion's July set is special, Crobat isn't yet and its Fly is never the one move); every
+// member of every team reads without an error; and a few things that must hold whatever the weights say.
 // Run: node engine/app/test_fit.mjs [--show game/Species[/Must,Must]]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -53,6 +54,19 @@ ok(ty.verdicts.length === 1 && ty.verdicts[0].how && /egg/.test(ty.verdicts[0].h
 ok(ty.yours && ty.yours.moves.length === 4, 'Typhlosion: its July set is read');
 console.log('Typhlosion in', Date.now() - t0, 'ms');
 
+// the appraisal (your build, and what makes it special): the seal is earned, never handed out
+const appr = (game, sp) => Fit.appraise({ game, species: sp, weights: W, rejected: ruled(game, sp) });
+const tt = appr('heartgold', 'Tyranitar');
+ok(tt.verdict === 'peak' && tt.rank === 1, 'Tyranitar (your January set) is the peak: nothing it could run scores higher');
+const ty2 = appr('heartgold', 'Typhlosion');
+ok(ty2.verdict === 'special', 'Typhlosion (your July set) is special');
+ok(ty2.beyond.some((p) => p.r.X.species === 'Gyarados'), 'Typhlosion: it 2HKOs Gyarados, which the top-scoring set doesn\'t');
+ok(!ty2.best.moves.includes('Eruption'), 'the yardstick keeps your calls: no Eruption in the top-scoring set');
+const cro = appr('heartgold', 'Crobat');
+ok(cro.verdict === 'notyet' && cro.oneMove && cro.oneMove.move !== 'Fly', 'Crobat: not yet, and the one move is never its field move');
+ok(cro.fieldDuty.includes('Fly') && cro.keep.find((k) => k.move === 'Fly').field, 'Crobat: Fly is the journey\'s move (D-018), in every set it is measured against');
+console.log(`appraisal: Tyranitar #${tt.rank}/${tt.of}, Typhlosion #${ty2.rank}/${ty2.of} (${Math.round(ty2.pctBest * 100)}%), Crobat ${cro.verdict} (${cro.oneMove.move} -> ${cro.oneMove.swap})`);
+
 if (args[0] === '--show') {
   const [game, sp, must] = args[1].split('/');
   show(Fit.advise({ game, species: sp, must: must ? must.split(',') : [], rejected: ruled(game, sp), weights: W }));
@@ -65,6 +79,13 @@ if (args[0] === '--show') {
       try { r = Fit.advise({ game, species: m.species, must: [], rejected: ruled(game, m.species), weights: W }); } catch (e) { fails.push(`${game} ${m.species}: ${String(e.stack).slice(0, 300)}`); continue; }
       ok(r && r.fit && r.fit.moves.length >= 1, `${game} ${m.species}: no fit`);
       if (r) console.log(`${game.padEnd(10)} ${m.species.padEnd(11)} ${r.fit.moves.join(' / ')} · ${r.fit.nature} · ${r.fit.item}  (${Date.now() - t} ms)`);
+      if (m.set && m.set.moves && m.set.moves.length) {
+        let a = null;
+        try { a = Fit.appraise({ game, species: m.species, weights: W, rejected: ruled(game, m.species) }); } catch (e) { fails.push(`${game} ${m.species} appraisal: ${String(e.stack).slice(0, 300)}`); continue; }
+        ok(a && a.rank >= 1 && a.rank <= a.of && ['peak', 'special', 'notyet'].includes(a.verdict), `${game} ${m.species}: appraisal`);
+        ok(a.verdict !== 'special' || a.pctBest >= a.bar, `${game} ${m.species}: special means over the bar`);
+        console.log(`${''.padEnd(22)} your set: ${a.verdict} #${a.rank}/${a.of} (${Math.floor(a.pctBest * 100)}% of the best)`);
+      }
     }
   }
   // style off and on: a zero-weight read must still be a set, and a must-have that isn't learnable is just ignored by the search
