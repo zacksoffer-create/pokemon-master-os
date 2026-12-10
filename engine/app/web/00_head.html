@@ -580,6 +580,14 @@ table.orgmoves td { padding: 8px; border-bottom: 1px solid var(--charcoal-4); ve
 .fitstyles { display: flex; flex-wrap: wrap; gap: 8px; }
 .fitstyle { display: flex; flex-direction: column; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--gold-line); background: rgba(201,169,106,.05); }
 .fitstyle b { font-size: 13px; color: var(--gold-2); }
+.fitangles { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
+.fitangle { display: inline-block; font: inherit; cursor: pointer; background: transparent; padding: 3px 10px; border-radius: 99px; font-size: 12px; border: 1px solid var(--gold-line); color: var(--text-2); }
+.fitangle.peak { border-color: var(--gold); color: var(--gold-2); background: rgba(201,169,106,.14); }
+.fitangle:hover { border-color: var(--gold-2); color: var(--ivory); }
+.fitanglerow { display: flex; gap: 12px; align-items: flex-start; padding: 9px 0; border-top: 1px solid rgba(255,255,255,.05); }
+.eyebrow + .fitanglerow { border-top: 0; }
+.fitseal.mini { width: auto; height: auto; min-width: 74px; padding: 4px 9px; border-radius: 99px; margin-top: 1px; }
+.fitseal.mini b { font-size: 11px; letter-spacing: .1em; }
 .fitsealchip { min-height: 18px; margin-top: 3px; }
 @media (max-width: 760px) { .fitteam { grid-template-columns: repeat(3, minmax(0, 1fr)); } .fitherorow { flex-direction: column; align-items: flex-start; } .fitstats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fitmoments { grid-template-columns: 1fr; } .fitfx { grid-template-columns: 1fr; } .fithead { flex-direction: column; align-items: flex-start; } }
 </style>

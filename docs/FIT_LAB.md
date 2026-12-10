@@ -50,6 +50,49 @@ Your July Typhlosion is special: #241 of 4,420, 91% of the best, and it 2HKOs La
 Karen's Houndoom (Earthquake), which the top-scoring set can't. Crobat isn't yet (75%): Toxic for Brave Bird would make
 it 92%.
 
+## Every angle (D-087)
+
+> *"i think keep looking at different angles that something could be considered peak or special"*
+
+The whole-road seal above is one question. Each angle asks the same population of sets a different one, with its own
+bar, so a build earns an angle or it doesn't. Earned angles go in the hero as chips and in their own card
+(*Every angle it's special from*, or *Where it's already special* on a not-yet build); the method card lists every angle
+as measured, earned or not. `angles()` in `web/46_fit.html`; the words are `fitAngleWords` in `web/47_fit.html`.
+
+| Family | Angle | The question | Bar |
+|---|---|---|---|
+| Where it shines | Against a trainer | How hard it hits one trainer's party | top 2% (there are a dozen trainers); peak when none hits harder |
+| | Reach | How many of the field it 2HKOs | top 5%; peak when none reaches more |
+| | One-hit KOs | How many it one-hits | top 5% |
+| | Hits first | How many it 2HKOs before they move (any move, priority counts) | top 5% |
+| | Nothing walls it | How few take under a quarter from its best hit (only asked at 3 or fewer) | top 5% |
+| For your team | The team's answer | Against the opponents nobody else on the team 2HKOs | top 5%; or it 2HKOs every one of them (3+): peak, said as a fact about its role |
+| | The big threats | Against the opponents that hit 3+ of the team super-effectively | top 5% |
+| | Its place on the team | The only one on the team that resists a type the team is weak to | special at most: it's the species you chose, not the moves |
+| Your idea, at its best | With its signature | Among the sets that keep its egg, tutor and pre-evolution moves (one or two) | within 7% of the best of them; peak at the top |
+| | Built your way | Among the sets built the same way (every attack lands, it heals, it strikes first) | same |
+| | Of its kind | Among physical, special or mixed sets like it | same |
+| | Its own road | Among the sets sharing two moves or fewer with the top-scoring set | same |
+| Measured whole | By anyone's measure | The whole road, read plain without your tendencies | the whole road's bar (87%) |
+| | Every slot earns | No single swap makes it better | yes or no |
+
+The rules that keep it honest:
+
+- **A share, not a rank.** "Top 5%" counts every set that does as well or better, ties included. A build that ties with a
+  third of its sets for the most 2HKOs hasn't done anything special, so it doesn't get the angle.
+- **An idea angle only speaks when it says something new.** If the top-scoring set already shares the idea, it's the
+  whole road again and isn't shown.
+- **Each fight keeps its own standing.** Koga and Koga's rematch are one row, but the page says which one is peak and
+  which is top 1%, and a fight that didn't earn it isn't in the row.
+- The plain-fact fallback for covering the team's whole answer was tried at two-thirds and dropped: Crobat "earned" it while 95%
+  of the sets it could run did as well.
+
+**Where it landed** (the 17 sets on record): Typhlosion is special from 9 angles, including peak against Koga's rematch
+party and *the best Typhlosion that knows Extrasensory and Thunder Punch* (#9 of the 150 sets that keep them). Tyranitar,
+already the peak, picks up 4 more. Dragonite isn't special yet on the whole road (86%), but it 2HKOs all 7 opponents nobody else on its
+team does. Crobat's place on the team is its one angle. Six builds (Infernape, Weavile, Empoleon, Gengar, Scizor and the
+proposed Snorlax) earn none: Weavile's idea angles land at 92% against the 93% bar.
+
 ## The advisor (the Tinker tab)
 
 The other labs show an idea you already have. This one starts from what's yours (the move that makes it yours, a

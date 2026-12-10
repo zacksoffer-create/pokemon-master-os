@@ -237,6 +237,7 @@ route(/^\/fit\/(crystal|firered|emerald|platinum|heartgold|soulsilver)\/([^/?]+)
         page.addEventListener('click', function (e) {
           var t = e.target.closest('[data-fitteam]'); if (t) { st.team = t.getAttribute('data-fitteam'); store('fit:' + game + ':' + sp, st); nav(NAVI.hash, true); return; }
           var c = e.target.closest('[data-fitcopy]'); if (c) labCopyText(S.fitPaste || '');
+          var j = e.target.closest('[data-fitjump]'); if (j) { var t = page.querySelector('[data-mod="' + j.getAttribute('data-fitjump') + '"]'); if (t) t.scrollIntoView({behavior: 'smooth', block: 'start'}); }
         });
         setTimeout(function () {
           var out = page.querySelector('#fitshow'); if (!out) return;
@@ -253,9 +254,14 @@ route(/^\/fit\/(crystal|firered|emerald|platinum|heartgold|soulsilver)\/([^/?]+)
   });
 }, function (game, sp) { return 'The Fit Lab · ' + sp; }, '#/fit');
 
-function fitWho(tr) {   // "Karen, Karen (rematch)" reads as "Karen, both times"
-  return tr.filter(function (t) { var m = /^(.*) \(rematch\)$/.exec(t); return !(m && tr.indexOf(m[1]) >= 0); })
-    .map(function (t) { return tr.indexOf(t + ' (rematch)') >= 0 ? t + ', both times' : t; }).join('; ');
+function fitBase(t) { return t.replace(/ \(rematch\)$/, '').replace(/^Champion /, ''); }
+function fitWho(tr) {   // "Karen, Karen (rematch)" reads as "Karen, both times" (and "Champion Cynthia, Cynthia (rematch)" too)
+  var g = {}, order = [];
+  tr.forEach(function (t) { var b = fitBase(t); if (!g[b]) { g[b] = []; order.push(b); } g[b].push(t); });
+  return order.map(function (b) {
+    var ts = g[b], first = ts.filter(function (t) { return !/\(rematch\)$/.test(t); })[0];
+    return first && ts.length > 1 ? first + ', both times' : ts.join(', ');
+  }).join('; ');
 }
 function fitGroup(ps) {   // per species: the strongest hit, and every trainer who brings one
   var g = {}, order = [];
@@ -264,12 +270,92 @@ function fitGroup(ps) {   // per species: the strongest hit, and every trainer w
   return order.map(function (k) { return g[k]; });
 }
 function fitHit(p) { return p.pct >= 100 ? 'a one-hit KO' : Math.round(p.pct) + '% of its HP per hit'; }
+/* ---- the angles (D-087): every other way it's peak or special, in words ---- */
+var FIT_ANGLE_FAMILY = [['shines', 'Where it shines', ['fight', 'reach', 'power', 'first', 'walls']], ['team', 'For your team', ['team', 'threats', 'place']],
+  ['idea', 'Your idea, at its best', ['signature', 'yourway', 'kind', 'road']], ['whole', 'Measured whole', ['plain', 'craft']]];
+var FIT_FLAG_SAY = {reliable: 'every attack lands', sustain: 'it heals itself', priority: 'it can strike first'};
+function fitFights(list) {   // one row per trainer: "Koga" and "Koga (rematch)" together, each fight keeping its own standing
+  var g = {}, order = [];
+  list.forEach(function (x) {
+    var base = fitBase(x.trainer);
+    if (!g[base]) { g[base] = {id: 'fight', base: base, name: base, trainers: [], each: [], verdict: null, share: 1, rank: 1e9, of: x.of, party: {}, marquee: false}; order.push(base); }
+    var y = g[base]; y.trainers.push(x.trainer); y.each.push(x); y.marquee = y.marquee || x.marquee;
+    if (!/\(rematch\)$/.test(x.trainer)) y.name = x.trainer;
+    if (x.verdict === 'peak' || !y.verdict) y.verdict = x.verdict || y.verdict;
+    y.share = Math.min(y.share, x.share); y.rank = Math.min(y.rank, x.rank);
+    x.party.forEach(function (p) { var k = p.r.X.key; if (!y.party[k] || p.pct > y.party[k].pct) y.party[k] = p; });
+  });
+  return order.map(function (k) { return g[k]; }).sort(function (p, q) { return (q.marquee - p.marquee) || ((q.verdict === 'peak') - (p.verdict === 'peak')) || (p.share - q.share); });
+}
+function fitHitList(ps, max) {   // "Muk (Earthquake, 71%), Ariados (Flamethrower, a one-hit KO)"
+  var g = fitGroup(ps).sort(function (p, q) { return q.p.pct - p.p.pct; });
+  return g.slice(0, max || 4).map(function (x) { return esc(x.sp) + ' (' + esc(x.p.move) + ', ' + (x.p.pct >= 100 ? 'a one-hit KO' : Math.round(x.p.pct) + '%') + ')'; }).join(', ') + (g.length > (max || 4) ? ' and ' + (g.length - (max || 4)) + ' more' : '');
+}
+function fitAngleWords(x, a, whose) {   // {short, title, say}: the chip, the row's title, and the sentence with its numbers
+  var sp = esc(a.species), n = a.field.size, of = fitN(x.of || a.of), top = 'top ' + fitTop(x.share || 0) + ' of the ' + of + ' sets it could run';
+  var ranked = function (what) { return x.rank === 1 ? 'Of the ' + of + ' ' + what + ', ' + whose + ' scores highest.' : 'Of the ' + of + ' ' + what + ', ' + whose + ' is #' + fitN(x.rank) + ', ' + Math.floor(x.pct * 100 + 1e-9) + '% of the best of them.'; };
+  switch (x.id) {
+    case 'fight': {
+      var party = Object.keys(x.party).map(function (k) { return x.party[k]; }), hits = party.filter(function (p) { return p.pct >= 50; });
+      var label = function (t) { return esc(/\(rematch\)$/.test(t) ? x.name + '\'s rematch party' : x.name + '\'s party'); };
+      var same = x.each.every(function (e) { return e.verdict === x.each[0].verdict; }), two = x.each.length > 1;
+      var say = same ? (x.verdict === 'peak' ? 'No set ' + sp + ' could run hits ' + (two ? esc(x.name) + '\'s party harder, either time.' : label(x.each[0].trainer) + ' harder.') : 'Against ' + (two ? esc(x.name) + '\'s party, both times' : label(x.each[0].trainer)) + ': ' + top + '.')
+        : x.each.map(function (e) { return e.verdict === 'peak' ? 'no set ' + sp + ' could run hits ' + label(e.trainer) + ' harder' : 'against ' + label(e.trainer) + ' it\'s in the top ' + fitTop(e.share); }).join('; ').replace(/^./, function (c) { return c.toUpperCase(); }) + '.';
+      var peakT = x.each.filter(function (e) { return e.verdict === 'peak'; })[0];
+      return {short: 'against ' + (same || !peakT ? (two ? x.name : x.each[0].trainer) : peakT.trainer), title: 'Against ' + esc(fitWho(x.trainers)),
+        say: say + (hits.length ? ' It 2HKOs ' + fitGroup(hits).length + ' of the ' + fitGroup(party).length + ' Pokémon they bring: ' + fitHitList(hits, 4) + '.' : '')};
+    }
+    case 'team': return {short: 'the team\'s answer', title: 'The team\'s answer',
+      say: 'Your team has ' + x.holes + ' opponents nobody else on it 2HKOs. ' + (x.filled ? sp + ' 2HKOs every one of them' : x.verdict === 'peak' ? 'Against them, no set it could run does more' : 'Against them, ' + top) +
+        (x.hits.length ? ': ' + fitHitList(x.hits, 4) : '') + '.'};
+    case 'threats': return {short: 'the big threats', title: 'The big threats',
+      say: x.size + ' opponents hit three or more of your team super-effectively. It 2HKOs ' + x.hits.length + ' of them, and ' + (x.verdict === 'peak' ? 'no set it could run does more against them.' : 'against them it\'s in the ' + top + '.')};
+    case 'place': return {short: 'its place on the team', title: 'Its place on the team',
+      say: x.types.map(function (t, i) { return esc(t) + ' hits ' + esc(join(x.weak[i])) + ' super-effectively'; }).join('; ') + '. ' + sp + ' is the only one on the team that resists ' + (x.types.length > 1 ? 'both' : 'it') + '. That one\'s a call you made when you built the team.'};
+    case 'reach': return {short: 'reach', title: 'Reach', say: 'It 2HKOs ' + x.mine + ' of the ' + n + ' opponents. ' + (x.verdict === 'peak' ? 'No set it could run reaches more.' : 'Only the ' + top + ' reach as many.')};
+    case 'power': return {short: 'one-hit KOs', title: 'One-hit KOs', say: x.mine + ' one-hit KOs across the ' + n + ' opponents, level for level. ' + (x.verdict === 'peak' ? 'No set it could run has more.' : 'Only the ' + top + ' have as many.')};
+    case 'first': return {short: 'hits first', title: 'Hits first', say: 'It 2HKOs ' + x.mine + ' of the ' + n + ' opponents before they move. ' + (x.verdict === 'peak' ? 'No set it could run does it to more.' : 'Only the ' + top + ' do it to as many.')};
+    case 'walls': return {short: 'nothing walls it', title: 'Nothing walls it', say: (x.walled ? 'Only ' + x.walled + ' of the ' + n + ' opponents take' : 'None of the ' + n + ' opponents takes') + ' less than a quarter of its HP from its best hit. ' + (x.verdict === 'peak' ? 'No set it could run is walled less.' : 'Only the ' + top + ' are walled as little.')};
+    case 'signature': return {short: 'with ' + join(x.moves), title: 'The best ' + sp + ' that knows ' + esc(join(x.moves)),
+      say: ranked('sets that keep ' + join(x.moves)) + ' ' + esc(join(x.moves.map(function (m, i) { return m + ': ' + x.how[i]; }))) + '.'};
+    case 'yourway': { var f = join(x.flags.map(function (k) { return FIT_FLAG_SAY[k]; })); return {short: 'built your way', title: 'Built your way: ' + esc(f), say: ranked('sets where ' + f)}; }
+    case 'kind': return {short: 'as a ' + x.kind + ' attacker', title: 'The best ' + esc(x.kind) + ' ' + sp, say: ranked(x.kind + ' sets') + (x.kind === 'mixed' ? ' Mixed is how you build.' : '')};
+    case 'road': return {short: 'its own road', title: 'Its own road', say: 'It shares ' + (x.shared ? 'only ' + x.shared : 'none') + ' of its moves with the top-scoring set. ' + ranked('sets that take a different road (two moves or fewer in common)')};
+    case 'plain': return {short: 'by anyone\'s measure', title: 'By anyone\'s measure', say: 'Read plain, without your tendencies, ' + (x.rank === 1 ? 'nothing it could run scores higher.' : 'it ranks #' + fitN(x.rank) + ' of ' + of + ', ' + Math.floor(x.pct * 100 + 1e-9) + '% of the best.') + ' It isn\'t only good by your taste.'};
+    case 'craft': return {short: 'every slot earns', title: 'Every slot earns', say: 'No single swap makes it better: for each of its moves, nothing it can learn does that slot\'s job better.'};
+  }
+  return {short: x.id, title: x.id, say: ''};
+}
+function fitAnglesOf(a) {   // the earned angles, fights merged, in family order
+  var fights = fitFights(a.measured.filter(function (x) { return x.id === 'fight' && x.verdict; }));
+  var rest = a.angles.filter(function (x) { return x.id !== 'fight'; }), out = [];
+  FIT_ANGLE_FAMILY.forEach(function (f) {
+    var xs = fights.filter(function () { return f[0] === 'shines'; }).concat(rest.filter(function (x) { return f[2].indexOf(x.id) >= 0; }));
+    xs.sort(function (p, q) { return (q.id === 'fight' && p.id !== 'fight') - (p.id === 'fight' && q.id !== 'fight') || 0; });
+    xs.forEach(function (x) { x.fam = f; out.push(x); });
+  });
+  return out;
+}
+function fitMeasured(a) {   // each angle's standing, earned or not: nothing hidden
+  var fights = fitFights(a.measured.filter(function (x) { return x.id === 'fight'; }));
+  var bits = fights.map(function (x) { return esc(x.name) + ' top ' + fitTop(x.share) + (x.verdict ? ' (' + x.verdict + ')' : ''); });
+  a.measured.forEach(function (x) {
+    if (x.id === 'fight') return;
+    var name = {team: 'the team\'s answer', threats: 'the big threats', place: 'place on the team', reach: 'reach', power: 'one-hit KOs', first: 'hits first', walls: 'nothing walls it',
+      signature: 'with ' + (x.moves || []).join(' and '), yourway: 'built your way', kind: 'as a ' + x.kind + ' attacker', road: 'its own road', plain: 'read plain', craft: 'every slot earns'}[x.id] || x.id;
+    var st = x.share !== undefined ? 'top ' + fitTop(x.share) : x.pct !== undefined ? Math.floor(x.pct * 100 + 1e-9) + '% of the best of ' + fitN(x.of) : x.id === 'place' ? (x.types.length ? 'the only resist to ' + x.types.join(', ') : 'shares its resists') : x.worst ? (x.verdict ? 'yes' : 'one swap gains ' + x.worst.delta.toFixed(1)) : '';
+    bits.push(name + ' ' + st + (x.verdict ? ' (' + x.verdict + ')' : ''));
+  });
+  return bits.join('; ');
+}
+function fitAngleChip(x, w) { return '<button type="button" class="fitangle ' + x.verdict + '" data-fitjump="fit-angles">' + (x.verdict === 'peak' ? '★ Peak' : 'Special') + ' · ' + esc(w.short) + '</button>'; }
 function fitShowcase(a, set, FP, ans) {
   var y = a.yours, gen = a.gen, sp = a.species, n = a.field.size, mine = set.yours !== false, Who = mine ? 'Your' : 'This', who = mine ? 'your' : 'this', whose = mine ? 'yours' : 'this one';
   S.fitPaste = pasteOf({sp: sp, item: y.item, ab: a.ability, ev: y.evs, nat: gen >= 3 ? y.nature : null, mv: y.moves}, gen);
   var beyond = fitGroup(a.beyond), only = fitGroup(a.only), big = fitGroup(a.marquee).sort(function (p, q) { return q.p.pct - p.p.pct; });
   var earned = a.keep.filter(function (k) { return k.earns && !k.field; });
   var pct = Math.floor(a.pctBest * 100 + 1e-9);   // floored: a set just under the bar never shows the bar's number
+  var ang = fitAnglesOf(a), angW = ang.map(function (x) { return fitAngleWords(x, a, whose); });
   // the headline: one sentence, with the numbers that earn it
   var why = beyond.length ? 'it 2HKOs ' + join(beyond.slice(0, 3).map(function (x) { return x.sp; })) + ', which the top-scoring set can\'t'
     : only.length ? 'it\'s the only one on the team that 2HKOs ' + join(only.slice(0, 3).map(function (x) { return x.sp; }))
@@ -277,7 +363,7 @@ function fitShowcase(a, set, FP, ans) {
   var line = a.verdict === 'peak' ? (a.rank === 1 ? 'Nothing ' + esc(sp) + ' can learn does better on this team. Of the ' + fitN(a.of) + ' sets it could run that keep your calls, ' + who + ' set scores highest.'
       : who.charAt(0).toUpperCase() + who.slice(1) + ' set is #' + a.rank + ' of the ' + fitN(a.of) + ' sets it could run, within ' + (100 - pct) + '% of the very best.')
     : a.verdict === 'special' ? Who + ' ' + esc(sp) + ' ranks #' + fitN(a.rank) + ' of the ' + fitN(a.of) + ' sets it could run (top ' + fitTop(a.top) + '), ' + pct + '% of the best' + (why ? ', and ' + esc(why) : '') + '.'
-    : 'Not there yet: #' + fitN(a.rank) + ' of the ' + fitN(a.of) + ' sets it could run, ' + pct + '% of the best. Here\'s what already works, and the one move between it and special.';
+    : 'Not there yet: #' + fitN(a.rank) + ' of the ' + fitN(a.of) + ' sets it could run, ' + pct + '% of the best. ' + (ang.length ? 'But from ' + (ang.length === 1 ? 'one angle' : ang.length + ' angles') + ' it already is, and below is the one move between it and special overall.' : 'Here\'s what already works, and the one move between it and special.');
   var seal = {peak: ['Peak', 'gold'], special: ['Special', 'gold'], notyet: ['Not yet', '']}[a.verdict];
   var stats = [['#' + fitN(a.rank) + ' of ' + fitN(a.of), 'sets it could run'], a.rank === 1 ? ['#1', 'nothing scores higher'] : ['top ' + fitTop(a.top), 'of them'], [pct + '%', 'of the best'],
     [y.reached + ' of ' + n, 'opponents 2HKO\'d'], [String(y.hard), 'one-hit KOs']];
@@ -288,8 +374,20 @@ function fitShowcase(a, set, FP, ans) {
     '<div class="small muted">' + (gen >= 3 ? esc(y.nature) + (y.natureGiven ? '' : ' (its nature is open: the best for this set)') + ' · ' : '') + esc(y.item || '') + (a.ability && gen >= 3 ? ' · ' + esc(a.ability) : '') + '</div>' +
     '<p class="fitline">' + line + '</p></div></div>' +
     '<div class="fitstats">' + stats.map(function (x) { return '<div><b>' + esc(x[0]) + '</b><span>' + esc(x[1]) + '</span></div>'; }).join('') + '</div>' +
+    (ang.length ? '<div class="fitangles"><span class="tiny muted">' + (a.verdict === 'notyet' ? 'Already special from ' : 'And from ') + (ang.length === 1 ? 'one other angle' : ang.length + ' other angles') + ':</span> ' +
+      ang.map(function (x, i) { return fitAngleChip(x, angW[i]); }).join('') + '</div>' : '') +
     (!mine ? '<div class="notice" style="margin-top:10px"><span>Someone else proposed this set in the July 14 review. Build your own in the app and this page reads yours.</span></div>' : '') +
     '</div></section>';
+  // every angle it's special from
+  var angCard = '';
+  if (ang.length) {
+    var rows = '', fam = null;
+    ang.forEach(function (x, i) {
+      if (x.fam !== fam) { fam = x.fam; rows += '<div class="eyebrow" style="margin:' + (rows ? '14px' : '0') + ' 0 6px">' + esc(fam[1]) + '</div>'; }
+      rows += '<div class="fitanglerow"><span class="fitseal mini ' + x.verdict + '"><b>' + (x.verdict === 'peak' ? 'Peak' : 'Special') + '</b></span><div><b>' + angW[i].title + '</b><div class="small">' + angW[i].say + '</div></div></div>';
+    });
+    angCard = card(a.verdict === 'notyet' ? 'Where it\'s already special' : 'Every angle it\'s special from', rows, {eyebrow: 'Other angles', id: 'fit-angles', tools: false});
+  }
   // what only it does
   var own = [];
   beyond.forEach(function (x) { own.push('<li><b>' + esc(x.sp) + '</b> <span class="tiny muted">(' + esc(fitWho(x.tr)) + ')</span>: ' + esc(x.p.move) + ', ' + fitHit(x.p) + '. The top-scoring set can\'t 2HKO it; ' + whose + ' can.</li>'); });
@@ -318,7 +416,7 @@ function fitShowcase(a, set, FP, ans) {
   var styleC = a.style.filter(function (id) { return FIT_STYLE_SAY[id]; }).map(function (id) {
     var t = FP.style.tendencies.filter(function (x) { return x.id === id; })[0], ansd = ans['STYLE-' + id];
     return '<div class="fitstyle"><b>' + esc(id === 'defining' && !mine ? 'A move that takes work to get' : FIT_STYLE_SAY[id]) + '</b><span class="tiny muted">' + esc(t ? t.title : '') + (ansd ? ' · you said: ' + esc(ansd.text) : '') + '</span></div>'; }).join('');
-  var work = y.moves.filter(function (m) { return /egg move|tutor/.test(a.how[m] || ''); });
+  var work = y.moves.filter(function (m) { return Fit.WORK.test(a.how[m] || ''); });
   var story = work.length ? '<p class="small" style="margin:10px 0 0">' + (work.length === 1 ? 'One of its moves took work: ' : work.length + ' of its moves took work: ') +
     join(work.map(function (m) { return '<b>' + esc(m) + '</b> (' + esc(a.how[m]) + ')'; })) + '. ' + (work.some(function (m) { return /egg/.test(a.how[m]); }) ? 'No ' + esc(sp) + ' knows an egg move unless someone breeds it in.' : '') + '</p>' : '';
   var styleCard = styleC || story ? card(mine ? 'Built like you build' : 'How it lines up with the way you build', '<div class="fitstyles">' + styleC + '</div>' + story + '<div class="tiny muted" style="margin-top:8px"><a class="link" href="#/fit/you">What your choices say →</a></div>', {eyebrow: 'Yours', id: 'fit-style', tools: false}) : '';
@@ -336,9 +434,11 @@ function fitShowcase(a, set, FP, ans) {
     '<li>Each is scored the way the Tinker tab scores a fit: against the ' + n + ' opponents of the big fights, level for level, weighted toward the ones the rest of the team can\'t handle, by your style.</li>' +
     '<li>Special means within ' + Math.round((1 - a.bar) * 100) + '% of the best of them; peak means nothing scores higher (or within 2%). The bar doesn\'t move to make anyone feel good.</li>' +
     '<li>"The top-scoring set" is ' + esc(a.best.moves.join(', ')) + (gen >= 3 ? ' (' + esc(a.best.nature) + ')' : '') + '.</li>' +
+    '<li>Other angles ask the same ' + fitN(a.of) + ' sets a different question, each with its own bar. Where it shines and for your team: special in the top ' + Math.round(a.bars.shine * 100) + '% of them (' + Math.round(a.bars.one * 100) + '% against one trainer, since there are a dozen), peak when none does better. Your idea: ranked only among the sets that share it, and only when the top-scoring set doesn\'t; special within ' + Math.round((1 - a.bars.sub) * 100) + '% of the best of them. By anyone\'s measure: the same bar as the whole road. Its place on the team is a fact about the species, so it\'s special at most.</li>' +
+    '<li>Every angle, as measured: ' + fitMeasured(a) + '.</li>' +
     '<li>Your style, as you\'ve confirmed it: ' + FP.style.tendencies.map(function (t) { return esc(t.title) + ': ' + (w[t.id] === 1 ? 'fully' : w[t.id] === 0 ? 'not at all' : 'half'); }).join('; ') + '.</li></ul>' +
     '<div class="tiny muted">Measured in ' + a.ms + ' ms. <button type="button" class="btn xs" data-fitcopy="1">Copy the set as a Showdown paste</button></div>', {eyebrow: 'The bar, in plain words', id: 'fit-measure'});
-  return hero + ownCard + bigCard + one + jobs + styleCard + method;
+  return hero + angCard + ownCard + bigCard + one + jobs + styleCard + method;
 }
 function fitSeals(page, FP, ans, TEAMS) {   // the home page: each member's seal, one at a time, so the page stays live
   var q = [];
@@ -347,7 +447,8 @@ function fitSeals(page, FP, ans, TEAMS) {   // the home page: each member's seal
     var x = q.shift(); if (!x || !document.body.contains(page)) return;
     var el = page.querySelector('[data-fitseal="' + x[0] + '|' + x[1].species + '"]');
     try { var a = Fit.appraise(fitAppraiseOpts(x[0], x[1].species, x[1].set, TEAMS[x[0]], ans, FP, fitState(x[0], x[1].species)));
-      if (el && a) el.innerHTML = a.verdict === 'notyet' ? chip('not yet', '') : chip(a.verdict === 'peak' ? '★ peak' : '★ special', 'gold'); } catch (e) { console.error(e); }
+      if (el && a) { var na = fitAnglesOf(a).length;
+        el.innerHTML = (a.verdict === 'notyet' ? chip('not yet', '') : chip(a.verdict === 'peak' ? '★ peak' : '★ special', 'gold')) + (na ? ' <span class="tiny muted">+' + na + (na === 1 ? ' angle' : ' angles') + '</span>' : ''); } } catch (e) { console.error(e); }
     setTimeout(next, 20);
   })();
 }

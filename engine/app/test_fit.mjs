@@ -1,6 +1,7 @@
 // The Fit Lab's engine (web/46_fit.html, docs/FIT_LAB.md) in node, with the battle engine and the packs:
 // HeartGold Typhlosion with Extrasensory kept must come back as a real fit; your builds are appraised (Tyranitar's
-// January set is the peak, Typhlosion's July set is special, Crobat isn't yet and its Fly is never the one move); every
+// January set is the peak, Typhlosion's July set is special, Crobat isn't yet and its Fly is never the one move; every
+// angle it earns clears that angle's own bar, D-087); every
 // member of every team reads without an error; and a few things that must hold whatever the weights say.
 // Run: node engine/app/test_fit.mjs [--show game/Species[/Must,Must]]
 import fs from 'node:fs';
@@ -65,7 +66,23 @@ ok(!ty2.best.moves.includes('Eruption'), 'the yardstick keeps your calls: no Eru
 const cro = appr('heartgold', 'Crobat');
 ok(cro.verdict === 'notyet' && cro.oneMove && cro.oneMove.move !== 'Fly', 'Crobat: not yet, and the one move is never its field move');
 ok(cro.fieldDuty.includes('Fly') && cro.keep.find((k) => k.move === 'Fly').field, 'Crobat: Fly is the journey\'s move (D-018), in every set it is measured against');
-console.log(`appraisal: Tyranitar #${tt.rank}/${tt.of}, Typhlosion #${ty2.rank}/${ty2.of} (${Math.round(ty2.pctBest * 100)}%), Crobat ${cro.verdict} (${cro.oneMove.move} -> ${cro.oneMove.swap})`);
+// the angles (D-087): other ways a build is peak or special, each with its own bar
+const has = (a, id, f) => a.angles.find((x) => x.id === id && (!f || f(x)));
+ok(has(ty2, 'fight', (x) => x.trainer === 'Koga (rematch)' && x.verdict === 'peak'), 'Typhlosion: peak against Koga\'s rematch party');
+ok(has(ty2, 'signature', (x) => x.moves.includes('Extrasensory') && x.moves.includes('Thunder Punch')), 'Typhlosion: special as the best that keeps Extrasensory and Thunder Punch');
+ok(!has(ty2, 'fight', (x) => x.trainer === 'Bruno'), 'Typhlosion: the first Bruno fight (top 6%) does not earn it; only the rematch does');
+ok(!has(cro, 'threats') && has(cro, 'place') && cro.angles.every((x) => x.verdict !== 'peak'), 'Crobat: its place on the team, but no threats angle (95% of its sets do as well)');
+const angleBars = (a, label) => {
+  for (const x of a.angles) {
+    if (['fight', 'reach', 'power', 'first', 'walls', 'threats'].includes(x.id) || (x.id === 'team' && !x.filled)) ok(x.share <= x.bar + 1e-9, `${label}: ${x.id} over its bar`);
+    if (['signature', 'yourway', 'kind', 'road'].includes(x.id)) ok(x.rank === 1 || x.pct >= a.bars.sub - 1e-9, `${label}: ${x.id} under its bar`);
+    if (x.id === 'plain') ok(x.rank === 1 || x.pct >= a.bar - 1e-9, `${label}: plain under the bar`);
+    if (x.id === 'place') ok(x.verdict === 'special', `${label}: place is never a peak`);
+    if (x.id === 'team' && x.filled) ok(x.hits.length === x.holes && x.holes >= 3, `${label}: the team's answer, every one`);
+  }
+};
+[tt, ty2, cro].forEach((a) => angleBars(a, a.species));
+console.log(`appraisal: Tyranitar #${tt.rank}/${tt.of}, Typhlosion #${ty2.rank}/${ty2.of} (${Math.round(ty2.pctBest * 100)}%, ${ty2.angles.length} angles), Crobat ${cro.verdict} (${cro.oneMove.move} -> ${cro.oneMove.swap})`);
 
 if (args[0] === '--show') {
   const [game, sp, must] = args[1].split('/');
@@ -84,7 +101,9 @@ if (args[0] === '--show') {
         try { a = Fit.appraise({ game, species: m.species, weights: W, rejected: ruled(game, m.species) }); } catch (e) { fails.push(`${game} ${m.species} appraisal: ${String(e.stack).slice(0, 300)}`); continue; }
         ok(a && a.rank >= 1 && a.rank <= a.of && ['peak', 'special', 'notyet'].includes(a.verdict), `${game} ${m.species}: appraisal`);
         ok(a.verdict !== 'special' || a.pctBest >= a.bar, `${game} ${m.species}: special means over the bar`);
-        console.log(`${''.padEnd(22)} your set: ${a.verdict} #${a.rank}/${a.of} (${Math.floor(a.pctBest * 100)}% of the best)`);
+        angleBars(a, `${game} ${m.species}`);
+        if (game === 'soulsilver' && m.species === 'Dragonite') ok(has(a, 'team', (x) => x.filled && x.verdict === 'peak'), 'Dragonite: not yet overall, but it 2HKOs every opponent nobody else on its team does');
+        console.log(`${''.padEnd(22)} your set: ${a.verdict} #${a.rank}/${a.of} (${Math.floor(a.pctBest * 100)}% of the best); angles: ${a.angles.map((x) => (x.verdict === 'peak' ? '*' : '') + x.id + (x.trainer ? ' ' + x.trainer : '')).join(', ') || 'none'}`);
       }
     }
   }

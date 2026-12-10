@@ -363,7 +363,7 @@ var Fit = (function () {
     var u2 = utils.slice();
     if (setup) u2.unshift({move: setup.name, role: 'setup', v: best.gain, why: 'what one ' + setup.name + ' adds to its hits, counted at a fraction: it costs a turn you have to live through'});
     var out = {moves: moves.slice(), nature: best.nat, evs: evs, stats: statsOf(ctx, kind, best.nat, null), kind: kind, reach: best.reach, utils: u2, extra: extra,
-      total: best.total, per: keepPer ? [] : null, hard: 0, reached: 0, walled: 0, by: {}, attacks: attacks.map(function (a) { return a.name; })};
+      total: best.total, per: keepPer ? [] : null, hard: 0, reached: 0, walled: 0, by: {}, attacks: attacks.map(function (a) { return a.name; }), tabs: best.tabs};
     ctx.read.per.forEach(function (r, i) {
       var bv = 0, bm = null, bp = 0, slow = false, bt = null, second = null, sp2 = 0, sv2 = 0;
       best.tabs.forEach(function (t) { if (t.v[i] > bv) { bv = t.v[i]; bm = t.name; bp = t.p[i]; slow = !!t.slow[i]; bt = t.type; } });
@@ -525,6 +525,117 @@ var Fit = (function () {
      built like you build. "If it's good": the seal is earned (within 13% of the best set that keeps your calls;
      peak when nothing scores higher); a set that isn't there yet is told what already works and the one move between it and
      special, nothing more. */
+  /* ---- the angles (D-087): other ways a build can be peak or special ----
+     Zack: "keep looking at different angles that something could be considered peak or special." Each angle asks the
+     same population a different question, and each has its own bar, so a build earns an angle or it doesn't:
+       where it shines (the share of the sets it could run that do as well or better: special in the top 5%, 2% for one
+       trainer since there are a dozen of them; peak when nothing does better): against one trainer's party, against what
+       nobody else on the team 2HKOs, how many it 2HKOs, how many it one-hits, how many it 2HKOs moving first;
+       its own idea (ranked among the sets that share the idea; only when the top-scoring set doesn't, or it would say
+       nothing new): its egg and tutor moves, the way it's built (every attack lands, it heals, it strikes first), its kind
+       (physical, special, mixed), a different road from the top-scoring set;
+       measured whole: read plain, without your tendencies; and no single swap makes it better. */
+  var SHINE = 0.05, SHINE_ONE = 0.02, SUB_SPECIAL = 0.93;
+  var WORK = /egg move|tutor|\(as /;   // moves that take work: bred in, tutored, or learned before it evolved
+  function trainersOf(ctx) {
+    if (ctx.trs) return ctx.trs;
+    var names = [], per = ctx.read.per;
+    per.forEach(function (r) { r.X.trainers.forEach(function (t) { if (names.indexOf(t) < 0) names.push(t); }); });
+    ctx.trIdx = per.map(function (r) { return r.X.trainers.map(function (t) { return names.indexOf(t); }); });
+    return (ctx.trs = names);
+  }
+  function anglesOf(ctx, r, w) {   // one set: how hard it hits each trainer's party, what the team can't answer, and counts
+    var per = ctx.read.per, tabs = r.tabs, lam = backup(w), T = trainersOf(ctx), tr = new Float64Array(T.length), team = 0, holes = 0, threats = 0, first = 0;
+    for (var i = 0; i < per.length; i++) {
+      var bv = 0, bj = -1, b2 = 0;
+      for (var j = 0; j < tabs.length; j++) if (tabs[j].v[i] > bv) { bv = tabs[j].v[i]; bj = j; }
+      if (bj < 0) continue;
+      for (var k = 0; k < tabs.length; k++) if (tabs[k].type !== tabs[bj].type && tabs[k].v[i] > b2) b2 = tabs[k].v[i];
+      var v = bv + lam * b2, ti = ctx.trIdx[i];
+      for (var q = 0; q < ti.length; q++) tr[ti[q]] += v;
+      if (per[i].unanswered) { team += v; if (tabs[bj].p[i] >= 50) holes++; }
+      if (per[i].threat.length >= 3) threats += v;
+      for (var f = 0; f < tabs.length; f++) if (tabs[f].p[i] >= 50 && !tabs[f].slow[i]) { first++; break; }   // a 2HKO before it moves
+    }
+    return {tr: tr, team: team, holes: holes, threats: threats, reach: r.reached, power: r.hard, first: first, walls: -r.walled};
+  }
+  function flagsOf(ctx, r) {   // the way a set is built, as the style tendencies read it
+    var atk = r.attacks.map(function (n) { return info(ctx.gen, n); }), f = [];
+    if (atk.length && atk.every(function (a) { return (a.acc || 100) >= 100 && a.cost >= 1 && a.base !== 'Hidden Power'; })) f.push('reliable');
+    if (r.utils.some(function (u) { return u.role === 'recovery'; })) f.push('sustain');
+    if (atk.some(function (a) { return a.priority > 0; })) f.push('priority');
+    return f;
+  }
+  function standing(vals, mine) {   // how many sets do better, and how many do as well or better
+    var gt = 0, ge = 0, n = 0;
+    for (var i = 0; i < vals.length; i++) { var v = vals[i]; if (v == null) continue; n++; if (v > mine + 1e-9) gt++; if (v >= mine - 1e-9) ge++; }
+    return {rank: gt + 1, ge: ge, of: n, share: ge / Math.max(1, n)};
+  }
+  function shine(id, vals, mine, bar, extra) {
+    var s = standing(vals, mine);
+    var verdict = mine > 1e-9 && s.share <= bar ? (s.rank === 1 ? 'peak' : 'special') : null;
+    return Object.assign({id: id, family: 'shines', verdict: verdict, mine: mine, rank: s.rank, of: s.of, share: s.share, bar: bar}, extra || {});
+  }
+  function angles(ctx, w, sets, totals, pop, yours, nat, moves, best, bestI, keep, howOf, field, rank) {
+    var out = [], mine = anglesOf(ctx, yours, w), T = trainersOf(ctx), gen = ctx.gen;
+    // where it shines
+    T.forEach(function (t, ti) {
+      var a = shine('fight', pop.map(function (p) { return p ? p.m.tr[ti] : null; }), mine.tr[ti], SHINE_ONE, {trainer: t, marquee: MARQUEE.test(t)});
+      a.party = (yours.per || []).filter(function (p) { return p.r.X.trainers.indexOf(t) >= 0; });
+      a.hits = a.party.filter(function (p) { return p.pct >= 50; }).sort(function (x, y) { return y.pct - x.pct; });
+      out.push(a);
+    });
+    if (ctx.read.unanswered.length >= 2) {
+      var a2 = shine('team', pop.map(function (p) { return p ? p.m.team : null; }), mine.team, SHINE);
+      a2.hits = (yours.per || []).filter(function (p) { return p.r.unanswered && p.pct >= 50; }); a2.holes = ctx.read.unanswered.length;
+      // or plainly: it 2HKOs every one of them, the team's whole answer (a fact about its role, said as one)
+      if (!a2.verdict && a2.holes >= 3 && a2.hits.length === a2.holes) a2.verdict = 'peak', a2.filled = true;
+      out.push(a2);
+    }
+    // the biggest threats: opponents that hit three or more of your team super-effectively
+    var big = ctx.read.per.filter(function (r) { return r.threat.length >= 3; });
+    if (big.length >= 3) {
+      var a3 = shine('threats', pop.map(function (p) { return p ? p.m.threats : null; }), mine.threats, SHINE);
+      a3.hits = (yours.per || []).filter(function (p) { return p.r.threat.length >= 3 && p.pct >= 50; }); a3.size = big.length;
+      out.push(a3);
+    }
+    // its place on the team: the type your team is weak to that only it takes
+    var alone = ctx.read.holes.filter(function (t) { return ctx.read.resist[t].length === 1 && ctx.read.resist[t][0] === ctx.P.species; });
+    out.push({id: 'place', family: 'team', types: alone, holes: ctx.read.holes, weak: alone.map(function (t) { return ctx.read.weak[t]; }),
+      verdict: alone.length ? 'special' : null});   // about the species you chose, not the moves: never a peak
+    out.push(shine('reach', pop.map(function (p) { return p ? p.m.reach : null; }), mine.reach, SHINE));
+    out.push(shine('power', pop.map(function (p) { return p ? p.m.power : null; }), mine.power, SHINE));
+    out.push(shine('first', pop.map(function (p) { return p ? p.m.first : null; }), mine.first, SHINE));
+    var nw = shine('walls', pop.map(function (p) { return p ? p.m.walls : null; }), mine.walls, SHINE); nw.walled = -mine.walls;
+    if (nw.walled <= 3) out.push(nw);   // "nothing walls it" only means something when almost nothing does
+    // its own idea: ranked among the sets that share it
+    var sub = function (id, pred, extra) {
+      var idx = []; sets.forEach(function (x, i) { if (totals[i] >= 0 && pred(x, i)) idx.push(i); });
+      if (idx.length < 12 || idx.indexOf(bestI) >= 0) return;   // too few to rank, or the top-scoring set shares it: nothing new to say
+      var bt = Math.max.apply(null, idx.map(function (i) { return totals[i]; }));
+      var rk = 1 + idx.filter(function (i) { return totals[i] > yours.total + 1e-6; }).length, pct = yours.total / bt;
+      var bs = sets[idx.filter(function (i) { return totals[i] === bt; })[0]];
+      out.push(Object.assign({id: id, family: 'idea', rank: rk, of: idx.length, pct: pct, best: bs,
+        verdict: rk === 1 || pct >= 0.98 ? 'peak' : pct >= SUB_SPECIAL ? 'special' : null}, extra || {}));
+    };
+    var sig = moves.filter(function (m) { return !has(field, m) && WORK.test(howOf(m) || ''); });
+    if (sig.length >= 1 && sig.length <= 2) sub('signature', function (x) { return sig.every(function (m) { return has(x, m); }); }, {moves: sig, how: sig.map(howOf)});
+    var myF = flagsOf(ctx, yours);
+    if (myF.length) sub('yourway', function (x, i) { return myF.every(function (f) { return has(pop[i].f, f); }); }, {flags: myF});
+    sub('kind', function (x, i) { return pop[i].k === yours.kind; }, {kind: yours.kind});
+    var shared = function (x, y) { return x.filter(function (m) { return has(y, m); }).length; };
+    if (shared(moves, best.moves) <= 2) sub('road', function (x) { return shared(x, best.moves) <= 2; }, {shared: shared(moves, best.moves)});
+    // measured whole: read plain, and one move at a time
+    var w0 = {}, t0 = sets.map(function (x) { var r = score(ctx, x, null, w0); return r ? r.total : -1; }), y0 = score(ctx, moves, nat, w0);
+    if (y0) {
+      var b0 = Math.max.apply(null, t0), r0 = 1 + t0.filter(function (t) { return t > y0.total + 1e-6; }).length, p0 = b0 > 0 ? y0.total / b0 : 0;
+      out.push({id: 'plain', family: 'whole', rank: r0, of: t0.length, pct: p0, verdict: r0 === 1 || p0 >= 0.98 ? 'peak' : p0 >= SPECIAL ? 'special' : null});
+    }
+    var slots = keep.filter(function (k) { return !k.field; });
+    if (slots.length >= 2 && rank > 1) out.push({id: 'craft', family: 'whole', verdict: slots.every(function (k) { return k.earns; }) ? 'peak' : null,
+      worst: slots.slice().sort(function (a, b) { return b.delta - a.delta; })[0]});
+    return out;
+  }
   var MARQUEE = /Champion|Cynthia|^Red$|^Steven$/;
   var SPECIAL = 0.87;
   var FIELD = ['Cut', 'Fly', 'Surf', 'Strength', 'Flash', 'Rock Smash', 'Waterfall', 'Dive', 'Whirlpool', 'Rock Climb', 'Defog'];   // D-018: the journey's moves
@@ -544,8 +655,11 @@ var Fit = (function () {
     var pool = candidates(ctx, field, rejected, w);
     moves.forEach(function (m) { if (!has(pool, m) && !has(field, m)) pool.push(m); });
     var hpOk = function (x) { return x.filter(function (n) { return /^Hidden Power/.test(n); }).length <= 1; };
-    var sets = combos(pool, Math.min(4 - field.length, pool.length)).map(function (c) { return field.concat(c); }).filter(hpOk), totals = [], bestS = null, bestT = -1;
-    sets.forEach(function (x) { var r = score(ctx, x, null, w); var t = r ? r.total : -1; totals.push(t); if (t > bestT) { bestT = t; bestS = x; } });
+    var sets = combos(pool, Math.min(4 - field.length, pool.length)).map(function (c) { return field.concat(c); }).filter(hpOk), totals = [], bestS = null, bestT = -1, bestI = -1, pop = [];
+    sets.forEach(function (x, i) {
+      var r = score(ctx, x, null, w); var t = r ? r.total : -1; totals.push(t); if (t > bestT) { bestT = t; bestS = x; bestI = i; }
+      pop.push(r ? {m: anglesOf(ctx, r, w), f: flagsOf(ctx, r), k: r.kind} : null);
+    });
     var best = score(ctx, bestS, null, w, true); best.jobs = jobs(best);
     var rank = totals.filter(function (t) { return t > yours.total + 1e-6; }).length + 1, of = totals.length;
     var dPer = function (a, b) { return diff(a, b); };
@@ -570,15 +684,17 @@ var Fit = (function () {
     if (yours.kind === 'mixed' && (lowers === 'def' || lowers === 'spd')) style.push('mixed');
     if (yours.utils.some(function (u) { return u.role === 'recovery'; })) style.push('sustain');
     if (yours.utils.some(function (u) { return u.role === 'status' || u.role === 'setup' || u.role === 'hazard'; })) style.push('pressure');
-    if (moves.some(function (m) { return /egg move|tutor/.test(howOf(m) || ''); })) style.push('defining');
+    if (moves.some(function (m) { return WORK.test(howOf(m) || ''); })) style.push('defining');
     if (!/Choice/.test(yours.item || '')) style.push('no_choice');
     var pctBest = best.total > 0 ? yours.total / best.total : 0, top = rank / of;
     // the seal is earned: within 13% of the best set that keeps your calls (peak: nothing scores higher, or within 2%)
     var verdict = rank === 1 || pctBest >= 0.98 ? 'peak' : pctBest >= SPECIAL ? 'special' : 'notyet';
     var oneMove = keep.filter(function (k) { return !k.earns && k.swap && !k.field; }).sort(function (a, b) { return b.delta - a.delta; })[0] || null;
+    var ang = angles(ctx, w, sets, totals, pop, yours, nat, moves, best, bestI, keep, howOf, field, rank);
     return {game: ctx.game, gen: gen, species: ctx.P.species, ability: ctx.P.ability, field: {size: ctx.X0.length}, read: ctx.read, mates: ctx.mates,
       yours: yours, best: best, rank: rank, of: of, top: top, pctBest: pctBest, beyond: beyond, lost: dPer(best, yours).gains, only: only, marquee: marquee, ohko: ohko,
-      keep: keep, style: style, fieldDuty: field, rejected: rejected, bar: SPECIAL, how: moves.reduce(function (o, m) { o[m] = howOf(m); return o; }, {}), verdict: verdict, oneMove: oneMove, weights: w, backup: backup(w)};
+      keep: keep, style: style, fieldDuty: field, rejected: rejected, bar: SPECIAL, how: moves.reduce(function (o, m) { o[m] = howOf(m); return o; }, {}), verdict: verdict, oneMove: oneMove, weights: w, backup: backup(w),
+      angles: ang.filter(function (x) { return x.verdict; }), measured: ang, bars: {shine: SHINE, one: SHINE_ONE, sub: SUB_SPECIAL}};
   }
   function learnables(game, species) {   // every move it can know in that game, Hidden Power by type
     var L = []; try { L = B.learnable(species, game).slice(); } catch (e) { L = []; }
@@ -587,6 +703,6 @@ var Fit = (function () {
   }
   function roleOf(name) { return SETUP[name] ? 'setup' : UTIL[name] ? UTIL[name][0] : null; }
   return {init: init, ready: ready, advise: advise, appraise: appraise, MARQUEE: MARQUEE, field: field, info: info, isAttack: isAttack, label: label, learnables: learnables, roleOf: roleOf,
-    NATURE: NATURE, STAT_WORD: STAT_WORD, GEN: GEN};
+    NATURE: NATURE, STAT_WORD: STAT_WORD, GEN: GEN, WORK: WORK};
 })();
 </script>
