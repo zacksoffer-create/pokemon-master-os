@@ -3699,5 +3699,48 @@ class Organism(unittest.TestCase):
         self.assertTrue(all(any(e["part"] == "watch" for e in d["events"] if e["kind"] == "camp") for d in camp["days"]))
 
 
+class FitLab(unittest.TestCase):
+    """The Fit Lab (docs/FIT_LAB.md): fit/style.py reads your style from your own past sets (not anyone's proposals), and
+    the browser's advisor (app/web/46_fit.html, run in node by app/test_fit.mjs) fits a member to its team, the game's big
+    fights and that style. Written once, in the browser: no Python twin, so no parity test (D-085)."""
+    @classmethod
+    def setUpClass(cls):
+        from fit import style
+        cls.style = style
+        cls.read = style.read()
+
+    def test_the_reading_is_yours_only(self):
+        r = self.read
+        self.assertEqual([t["id"] for t in r["tendencies"]], ["reliable", "priority", "mixed", "sustain", "pressure", "defining", "no_choice"])
+        self.assertTrue(r["not_yours"] and all("proposed" in x for x in r["not_yours"]))        # the July 14 review's sets aren't you
+        self.assertGreater(r["read_from"]["yours"], 30)
+        rel = r["tendencies"][0]
+        self.assertTrue(any("Eruption" in e and "D-012" in e for e in rel["evidence"]))          # what you swapped out, and why
+        self.assertTrue(any("Aqua Tail" in e and "pressure" in e for e in rel["evidence"]))      # your reason, not a guessed one
+        nc = [t for t in r["tendencies"] if t["id"] == "no_choice"][0]
+        self.assertIn("not one Choice item", nc["reading"])
+        self.assertTrue(any(b["id"] == "nature:Typhlosion-july" for b in r["blind_spots"]))
+
+    def test_the_pack_keeps_your_calls(self):
+        sys.path.insert(0, os.path.join(ENGINE, "app"))
+        import fit_pack
+        p = fit_pack.build()
+        ty = [m for m in p["teams"]["heartgold"]["members"] if m["species"] == "Typhlosion"][0]["set"]
+        self.assertEqual(ty["moves"], ["Flamethrower", "Extrasensory", "Thunder Punch", "Earthquake"])
+        self.assertIn("Eruption", ty["ruled_out"])                                               # D-012: the Lab leaves it out
+        self.assertIn("egg move", p["how"]["heartgold"]["Typhlosion"]["Extrasensory"])
+        ttar = [m for m in p["teams"]["heartgold"]["members"] if m["species"] == "Tyranitar"][0]["set"]
+        self.assertEqual(ttar["source"], "your sheet, Jan 2026")                                 # your own set before a proposal
+        self.assertIn("proposal", ttar)
+
+    def test_the_advisor_runs_in_node(self):
+        import shutil
+        import subprocess
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+        out = subprocess.run(["node", os.path.join(ENGINE, "app", "test_fit.mjs")], capture_output=True, text=True, timeout=900)
+        self.assertEqual(out.returncode, 0, out.stdout[-3000:] + out.stderr[-2000:])
+
+
 if __name__ == "__main__":
     unittest.main()

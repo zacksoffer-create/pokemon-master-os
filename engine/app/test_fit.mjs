@@ -1,0 +1,78 @@
+// The Fit Lab's engine (web/46_fit.html, docs/FIT_LAB.md) in node, with the battle engine and the packs:
+// HeartGold Typhlosion with Extrasensory kept must come back as a real fit, every member of every team must read
+// without an error, and a few things that must hold whatever the weights say.
+// Run: node engine/app/test_fit.mjs [--show game/Species[/Must,Must]]
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const read = (f) => JSON.parse(fs.readFileSync(path.join(HERE, 'data', f), 'utf8'));
+const part = (f) => fs.readFileSync(path.join(HERE, 'web', f), 'utf8').replace(/^<script>/, '').replace(/<\/script>\s*$/, '');
+const ctx = { console, Buffer };
+ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
+vm.createContext(ctx);
+vm.runInContext(read('calc.json').code, ctx);
+vm.runInContext(part('27_battle.html') + '\nthis.Battle = Battle;', ctx);
+vm.runInContext(part('46_fit.html') + '\nthis.Fit = Fit;', ctx);
+ctx.Battle.init(read('battle.json'), ctx.calc);
+const FP = read('fit.json');
+ctx.Fit.init(ctx.Battle, FP);
+const Fit = ctx.Fit;
+const fails = [];
+const ok = (c, msg) => { if (!c) fails.push(msg); };
+const W = { reliable: 0.5, priority: 0.5, mixed: 0.5, sustain: 0.5, pressure: 0.5, defining: 0.5, no_choice: 0.5 };
+const args = process.argv.slice(2);
+
+function show(r) {
+  const f = r.fit;
+  console.log(`${r.species} (${r.game}) vs ${r.field.size} opponents · fit: ${f.moves.join(' / ')} · ${f.nature} · ${f.item} · ${f.kind}`);
+  console.log(`  score ${f.total.toFixed(1)} = reach ${f.reach.toFixed(1)} + ${f.utils.map((u) => u.move + ' ' + u.v.toFixed(1)).join(', ') || 'no status'} + extra ${f.extra.toFixed(1)}; 2HKO ${f.reached}/${r.field.size}, OHKO ${f.hard}`);
+  for (const m of f.moves) { const j = f.jobs[m]; console.log(`   ${m}: best hit on ${j.all.length} (${j.unanswered.length} nobody else answers) ${j.unanswered.slice(0, 4).map((p) => p.r.X.species + ' ' + Math.round(p.pct) + '%').join(', ')}`); }
+  if (r.yours) console.log(`  yours: ${r.yours.moves.join(' / ')} · ${r.yours.nature} · ${r.yours.total.toFixed(1)}; fit gains ${r.vs.gains.map((p) => p.r.X.species).join(', ')}; loses ${r.vs.loses.map((p) => p.r.X.species).join(', ')}`);
+  for (const v of r.verdicts) console.log(`  must ${v.move}: costs ${v.cost.toFixed(1)}; without it: ${v.without ? v.without.moves.join(' / ') : '-'}  (${v.how})`);
+  for (const a of r.alternatives) console.log(`  alt: +${a.in.join(', ')} −${a.out.join(', ')} (${a.delta.toFixed(1)}) ${a.set.nature}`);
+  if (r.reconsider) console.log(`  with ${r.reconsider.back.join(', ') || 'nothing'} back in: ${r.reconsider.set.moves.join(' / ')} (${r.reconsider.delta.toFixed(1)})`);
+  if (r.plain) console.log(`  without your style: ${r.plain.moves.join(' / ')} · ${r.plain.nature}`);
+  for (const e of r.eggs.slice(0, 3)) console.log(`  egg ${e.move}: ${e.delta.toFixed(1)}`);
+  console.log(`  team holes: ${r.read.holes.join(', ')}; its job: ${r.read.job.join(', ')}; unanswered: ${r.read.unanswered.length}`);
+}
+
+const t0 = Date.now();
+const ruled = (game, sp) => Object.keys(((FP.teams[game].members.find((m) => m.species === sp) || {}).set || {}).ruled_out || {});
+const ty = Fit.advise({ game: 'heartgold', species: 'Typhlosion', must: ['Extrasensory'], rejected: ruled('heartgold', 'Typhlosion'), weights: W });
+show(ty);
+ok(ty.fit.moves.includes('Extrasensory'), 'Typhlosion: the must-have is in the fit');
+ok(ty.fit.moves.length === 4, 'Typhlosion: four moves');
+ok(ty.fit.moves.some((m) => Fit.info(4, m).type === 'Fire'), 'Typhlosion: carries a Fire attack');
+ok(!/Choice/.test(ty.fit.item), 'never a Choice item');
+ok(!ty.fit.moves.includes('Eruption'), 'Typhlosion: Eruption stays out (D-012) unless let back in');
+ok(ty.reconsider && ty.reconsider.back.includes('Eruption'), 'Typhlosion: the Lab says what letting Eruption back in would do');
+ok(ty.verdicts.length === 1 && ty.verdicts[0].how && /egg/.test(ty.verdicts[0].how), 'Extrasensory reads as an egg move');
+ok(ty.yours && ty.yours.moves.length === 4, 'Typhlosion: its July set is read');
+console.log('Typhlosion in', Date.now() - t0, 'ms');
+
+if (args[0] === '--show') {
+  const [game, sp, must] = args[1].split('/');
+  show(Fit.advise({ game, species: sp, must: must ? must.split(',') : [], rejected: ruled(game, sp), weights: W }));
+} else {
+  // every member of every team reads without an error, in reasonable time
+  for (const [game, team] of Object.entries(FP.teams)) {
+    for (const m of team.members) {
+      const t = Date.now();
+      let r = null;
+      try { r = Fit.advise({ game, species: m.species, must: [], rejected: ruled(game, m.species), weights: W }); } catch (e) { fails.push(`${game} ${m.species}: ${String(e.stack).slice(0, 300)}`); continue; }
+      ok(r && r.fit && r.fit.moves.length >= 1, `${game} ${m.species}: no fit`);
+      if (r) console.log(`${game.padEnd(10)} ${m.species.padEnd(11)} ${r.fit.moves.join(' / ')} · ${r.fit.nature} · ${r.fit.item}  (${Date.now() - t} ms)`);
+    }
+  }
+  // style off and on: a zero-weight read must still be a set, and a must-have that isn't learnable is just ignored by the search
+  const plain = Fit.advise({ game: 'heartgold', species: 'Typhlosion', must: ['Extrasensory'], weights: {} });
+  ok(plain.fit.moves.includes('Extrasensory'), 'zero weights still keep the must-have');
+  // a rejected move never comes back
+  const rej = Fit.advise({ game: 'heartgold', species: 'Typhlosion', must: [], rejected: ['Eruption', 'Flamethrower'], weights: W });
+  ok(!rej.fit.moves.includes('Eruption') && !rej.fit.moves.includes('Flamethrower'), 'rejected moves stay out');
+}
+console.log(fails.length ? 'FAIL\n  ' + fails.join('\n  ') : 'OK', 'in', Date.now() - t0, 'ms');
+process.exit(fails.length ? 1 : 0);

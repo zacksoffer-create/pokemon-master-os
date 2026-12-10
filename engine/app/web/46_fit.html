@@ -1,0 +1,522 @@
+<script>
+/* ===== The Fit Lab's engine (docs/FIT_LAB.md) ===================================================================
+   Zack, December 2026: "when I say, hey, I want a Typhlosion ... mine knows Extrasensory. And then I want this kind of lab
+   to tell me, okay ... let's look at who else you have on your team. And this is the fit that's going to be the best
+   for you ... given who you have on your team, how you like to battle, what your style is, what your goals are."
+
+   You give it a member of one of your teams and what's non-negotiable (a move, a nature). It reads the other five,
+   the big fights of that game (the Elite Four, the Champion, the rematches, Red; your rival if you want him), and
+   your style (fit/style.py, confirmed by you on #/fit/you), and it searches every set the Pokémon can learn for the
+   one that does the most for this team: the opponents it hits hard, weighted toward the ones nobody else on the team
+   answers, the ones that threaten the team and the ones it's the natural switch-in for. Every number it uses can be
+   said in a sentence, and the page says it.
+
+   The model, in plain words:
+   - Level for level: everyone at 100. Your Pokémon with your own spread shapes (252/252, or your mixed shape 252 on
+     the main side, 64 on the other, the rest in Speed); the opponents at the scouting engine's peak default (IVs 31,
+     EVs 85 in every stat, D-047), neutral nature.
+   - Damage: the Gen 3-4 formula with the average roll, STAB, type matchups with abilities (the battle engine's
+     effectiveness), the attacker's abilities that multiply damage, and a Light Ball. Weather, items and crits stay out.
+   - A hit is worth what it does to the opponent's HP, capped at a one-hit KO, times the chance it lands (your
+     reliability tendency counts accuracy twice), times its catch (a lock-in, a recharge, power that hangs on HP),
+     and a little less when the opponent moves first and you have no priority.
+   - Each opponent counts its best hit, plus a share (a fifth, at your style's default) of the best hit of another type:
+     the second answer you fall back on when the first meets an ability, a switch or a miss.
+   - The team: an opponent nobody else on the team can 2HKO counts more; one that hits three or more of the team
+     super-effectively counts more; one this Pokémon walls while the team is weak to it counts more.
+   - Status moves are worth points on the same scale: recovery by bulk, setup by what one boost adds, status by
+     who it lands on, and your style tilts each.
+   Fit.init(Battle, fitPack) once; Fit.advise(opts) → the whole read for one member. */
+var Fit = (function () {
+  var B = null, FP = null, BP = null;
+  var GEN = {crystal: 2, firered: 3, emerald: 3, platinum: 4, heartgold: 4, soulsilver: 4};
+  var SPECIAL_BEFORE_GEN4 = ['Fire', 'Water', 'Grass', 'Electric', 'Psychic', 'Ice', 'Dragon', 'Dark'];
+  var HP_TYPES = ['Fighting', 'Flying', 'Poison', 'Ground', 'Rock', 'Bug', 'Ghost', 'Steel', 'Fire', 'Water', 'Grass', 'Electric', 'Psychic', 'Ice', 'Dragon', 'Dark'];
+  var NATURE = {Hardy: [null, null], Lonely: ['atk', 'def'], Brave: ['atk', 'spe'], Adamant: ['atk', 'spa'], Naughty: ['atk', 'spd'],
+    Bold: ['def', 'atk'], Docile: [null, null], Relaxed: ['def', 'spe'], Impish: ['def', 'spa'], Lax: ['def', 'spd'],
+    Timid: ['spe', 'atk'], Hasty: ['spe', 'def'], Serious: [null, null], Jolly: ['spe', 'spa'], Naive: ['spe', 'spd'],
+    Modest: ['spa', 'atk'], Mild: ['spa', 'def'], Quiet: ['spa', 'spe'], Bashful: [null, null], Rash: ['spa', 'spd'],
+    Calm: ['spd', 'atk'], Gentle: ['spd', 'def'], Sassy: ['spd', 'spe'], Careful: ['spd', 'spa'], Quirky: [null, null]};
+  var STAT_WORD = {hp: 'HP', atk: 'Attack', def: 'Defense', spa: 'Sp. Atk', spd: 'Sp. Def', spe: 'Speed'};
+  // a move's catch: [what it costs in plain fact (×), the catch in words]
+  var CATCH = {
+    'Outrage': [0.9, 'locks you in for 2-3 turns, then confuses you'], 'Thrash': [0.9, 'locks you in, then confuses you'],
+    'Petal Dance': [0.9, 'locks you in, then confuses you'], 'Eruption': [0.85, 'loses power as you lose HP'],
+    'Water Spout': [0.85, 'loses power as you lose HP'], 'Solar Beam': [0.5, 'needs sun, or a turn to charge'],
+    'Focus Punch': [0.55, 'fails if you\'re hit first'], 'Hyper Beam': [0.65, 'costs your next turn'], 'Giga Impact': [0.65, 'costs your next turn'],
+    'Blast Burn': [0.65, 'costs your next turn'], 'Frenzy Plant': [0.65, 'costs your next turn'], 'Hydro Cannon': [0.65, 'costs your next turn'],
+    'Rock Wrecker': [0.65, 'costs your next turn'], 'Roar of Time': [0.65, 'costs your next turn'],
+    'Draco Meteor': [0.85, 'drops your Sp. Atk two stages'], 'Leaf Storm': [0.85, 'drops your Sp. Atk two stages'],
+    'Overheat': [0.85, 'drops your Sp. Atk two stages'], 'Psycho Boost': [0.85, 'drops your Sp. Atk two stages'],
+    'Close Combat': [0.95, 'drops your defenses'], 'Superpower': [0.93, 'drops your Attack and Defense'],
+    'Sky Attack': [0.5, 'needs a turn to charge'], 'Razor Wind': [0.5, 'needs a turn to charge'], 'Skull Bash': [0.5, 'needs a turn to charge'],
+    'Fly': [0.85, 'takes two turns'], 'Dig': [0.85, 'takes two turns'], 'Dive': [0.85, 'takes two turns'], 'Bounce': [0.85, 'takes two turns'],
+    'Shadow Force': [0.85, 'takes two turns'],
+    'Dream Eater': [0.2, 'only works on a sleeping target'], 'Sucker Punch': [0.85, 'fails unless the target attacks'],
+    'Explosion': [0.35, 'you faint'], 'Self-Destruct': [0.35, 'you faint'], 'Rollout': [0.5, 'builds up over five turns'], 'Ice Ball': [0.5, 'builds up over five turns'],
+    'Future Sight': [0.7, 'lands two turns later'], 'Doom Desire': [0.7, 'lands two turns later'], 'Last Resort': [0.3, 'needs every other move used first'],
+    'Fake Out': [0.3, 'only works on your first turn in'], 'Double-Edge': [0.92, 'hurts you a third of what it does'],
+    'Flare Blitz': [0.92, 'hurts you a third of what it does'], 'Brave Bird': [0.92, 'hurts you a third of what it does'],
+    'Volt Tackle': [0.92, 'hurts you a third of what it does'], 'Wood Hammer': [0.92, 'hurts you a third of what it does'],
+    'Head Smash': [0.9, 'hurts you half of what it does'], 'Take Down': [0.94, 'hurts you a quarter of what it does'],
+    'Submission': [0.94, 'hurts you a quarter of what it does'], 'Magnitude': [0.95, 'random power'],
+    'Gyro Ball': [0.95, 'power depends on being slower'], 'Grass Knot': [1, 'power depends on the target\'s weight'],
+    'Low Kick': [1, 'power depends on the target\'s weight'], 'Reversal': [0.6, 'power depends on being low on HP'], 'Flail': [0.6, 'power depends on being low on HP'],
+    'Snore': [0.3, 'only works while you sleep'], 'Belch': [0.3, 'needs a berry eaten first'], 'Natural Gift': [0.8, 'needs a berry'],
+    'Rock Climb': [0.95, '85% accurate, can confuse'], 'Uproar': [0.9, 'locks you in for a few turns']};
+  var HP_CATCH = 'its type comes from the IVs you breed for';
+  var NOT_ATTACKS = ['Struggle', 'Counter', 'Mirror Coat', 'Metal Burst', 'Endeavor', 'Super Fang', 'Psywave', 'Sonic Boom', 'Dragon Rage', 'Bide',
+    'Present', 'Fling', 'Spit Up', 'Trump Card', 'Pain Split', 'Fissure', 'Guillotine', 'Horn Drill', 'Sheer Cold', 'Beat Up', 'Pay Day',
+    'Rapid Spin', 'Whirlpool', 'Fire Spin', 'Wrap', 'Bind', 'Clamp', 'Sand Tomb', 'Magma Storm', 'Thief', 'Covet', 'Knock Off', 'Pluck', 'Bug Bite',
+    'Payback', 'Revenge', 'Avalanche', 'Assurance', 'Punishment', 'Wring Out', 'Crush Grip', 'Water Pulse', 'Feint', 'Smelling Salts', 'Wake-Up Slap',
+    'Brine', 'Hidden Power', 'Return', 'Frustration', 'Weather Ball', 'Echoed Voice', 'Spit Up', 'Synchronoise'];
+  var FIXED = {'Seismic Toss': 1, 'Night Shade': 1};
+  var SET_VALUE = {'Return': 102, 'Frustration': 102, 'Magnitude': 71, 'Gyro Ball': 60, 'Reversal': 40, 'Flail': 40, 'Triple Kick': 60, 'Knock Off': 20,
+    'Payback': 50, 'Revenge': 60, 'Avalanche': 60, 'Bug Bite': 60, 'Pluck': 60, 'Covet': 40, 'Thief': 40, 'Water Pulse': 60, 'Brine': 65, 'Assurance': 50};
+  // status moves: role, base points (on the reach scale: 1 point = 1% of the weighted field), and which tendency tilts it
+  var UTIL = {
+    'Recover': ['recovery', 7], 'Roost': ['recovery', 7], 'Slack Off': ['recovery', 7], 'Soft-Boiled': ['recovery', 7], 'Milk Drink': ['recovery', 7],
+    'Synthesis': ['recovery', 5.5], 'Morning Sun': ['recovery', 5.5], 'Moonlight': ['recovery', 5.5], 'Heal Order': ['recovery', 7], 'Wish': ['recovery', 5.5],
+    'Rest': ['recovery', 4.5], 'Aqua Ring': ['recovery', 3], 'Ingrain': ['recovery', 3], 'Leech Seed': ['recovery', 3.5],
+    'Swords Dance': ['setup', 0], 'Dragon Dance': ['setup', 0], 'Nasty Plot': ['setup', 0], 'Calm Mind': ['setup', 0], 'Bulk Up': ['setup', 0],
+    'Agility': ['setup', 0], 'Rock Polish': ['setup', 0], 'Curse': ['setup', 0], 'Belly Drum': ['setup', 0], 'Growth': ['setup', 0], 'Tail Glow': ['setup', 0],
+    'Toxic': ['status', 5], 'Will-O-Wisp': ['status', 3], 'Thunder Wave': ['status', 2], 'Spore': ['status', 10], 'Sleep Powder': ['status', 9],
+    'Hypnosis': ['status', 9], 'Lovely Kiss': ['status', 9], 'Sing': ['status', 9], 'Grass Whistle': ['status', 9], 'Dark Void': ['status', 9],
+    'Yawn': ['status', 3], 'Glare': ['status', 6], 'Stun Spore': ['status', 4], 'Confuse Ray': ['status', 2],
+    'Stealth Rock': ['hazard', 6], 'Spikes': ['hazard', 4], 'Toxic Spikes': ['hazard', 4],
+    'Heal Bell': ['support', 3], 'Aromatherapy': ['support', 3], 'Refresh': ['support', 1.5], 'Haze': ['support', 2], 'Roar': ['support', 3],
+    'Whirlwind': ['support', 3], 'Taunt': ['support', 4], 'Encore': ['support', 3], 'Substitute': ['support', 3], 'Protect': ['support', 1],
+    'Detect': ['support', 1], 'Destiny Bond': ['support', 2], 'Reflect': ['support', 2.5], 'Light Screen': ['support', 2.5], 'Baton Pass': ['support', 1.5],
+    'Rapid Spin': ['support', 2], 'Defog': ['support', 1], 'Counter': ['support', 2], 'Mirror Coat': ['support', 2], 'Disable': ['support', 2],
+    'Sleep Talk': ['support', 0.5], 'Sunny Day': ['support', 1], 'Rain Dance': ['support', 1], 'Sandstorm': ['support', 1], 'Hail': ['support', 1],
+    'Pain Split': ['recovery', 4], 'Trick Room': ['support', 0.5], 'Tailwind': ['support', 2], 'Magic Coat': ['support', 1], 'Knock Off': ['support', 3]};
+  var SETUP = {'Swords Dance': {atk: 2}, 'Dragon Dance': {atk: 1, spe: 1}, 'Nasty Plot': {spa: 2}, 'Calm Mind': {spa: 1}, 'Bulk Up': {atk: 1},
+    'Agility': {spe: 2}, 'Rock Polish': {spe: 2}, 'Curse': {atk: 1}, 'Belly Drum': {atk: 6}, 'Growth': {spa: 1}, 'Tail Glow': {spa: 2}};
+  var TYPE_ITEM = {Fire: 'Charcoal', Water: 'Mystic Water', Grass: 'Miracle Seed', Electric: 'Magnet', Ice: 'NeverMeltIce', Fighting: 'Black Belt',
+    Poison: 'Poison Barb', Ground: 'Soft Sand', Flying: 'Sharp Beak', Psychic: 'TwistedSpoon', Bug: 'SilverPowder', Rock: 'Hard Stone',
+    Ghost: 'Spell Tag', Dragon: 'Dragon Fang', Dark: 'BlackGlasses', Steel: 'Metal Coat', Normal: 'Silk Scarf'};
+
+  function init(battle, fitPack) { B = battle; FP = fitPack; BP = battle.pack(); CACHE = {}; }
+  function ready() { return !!(B && FP); }
+  var CACHE = {};
+  function has(a, x) { return (a || []).indexOf(x) >= 0; }
+  function sum(a) { return a.reduce(function (s, x) { return s + x; }, 0); }
+  function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
+  function r1(x) { return Math.round(x * 10) / 10; }
+  function toId(s) { return String(s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+
+  /* ---- a move as the Lab reads it ---- */
+  function info(gen, name, X) {
+    var key = gen + '|' + name;
+    if (CACHE[key] !== undefined) return CACHE[key];
+    var out = null;
+    try {
+      if (/^Hidden Power /.test(name)) {
+        var t = name.slice(13);
+        out = {name: name, type: t, cat: gen >= 4 ? 'Special' : (SPECIAL_BEFORE_GEN4.indexOf(t) >= 0 ? 'Special' : 'Physical'), bp: 70, acc: 100,
+          priority: 0, hits: 1, punch: false, catchWord: HP_CATCH, cost: 1, base: 'Hidden Power'};
+      } else {
+        var m = B.move(gen, name), mb = null;
+        try { mb = B.mbGet(gen, name); } catch (e) { mb = null; }
+        var hits = mb && mb.hits ? mb.hits : [1, 1], nh = hits[0] === hits[1] ? hits[0] : (hits[0] === 2 && hits[1] === 5 ? 3 : (hits[0] + hits[1]) / 2);
+        var c = CATCH[m.name];
+        out = {name: m.name, type: m.type, cat: m.cat, bp: SET_VALUE[m.name] || m.bp, acc: mb && mb.accuracy ? mb.accuracy : 100, priority: m.priority || 0,
+          hits: m.name === 'Triple Kick' ? 1 : nh, punch: !!(mb && mb.flags && mb.flags.punch), catchWord: c ? c[1] : null, cost: c ? c[0] : 1,
+          fixed: !!FIXED[m.name], weight: m.name === 'Low Kick' || m.name === 'Grass Knot'};
+        if (mb && mb.accuracy && mb.accuracy < 100 && !out.catchWord) out.catchWord = null;
+      }
+    } catch (e) { out = null; }
+    CACHE[key] = out;
+    return out;
+  }
+  function isAttack(mi) {
+    if (!mi || mi.cat === 'Status') return false;
+    if (mi.base === 'Hidden Power') return true;
+    if (has(NOT_ATTACKS, mi.name) && !SET_VALUE[mi.name]) return false;
+    if (mi.name === 'Rapid Spin' || mi.name === 'Whirlpool') return false;
+    return mi.fixed || mi.weight || mi.bp >= 40 || mi.priority > 0 && mi.bp >= 30;
+  }
+  function weightPower(kg) { return kg >= 200 ? 120 : kg >= 100 ? 100 : kg >= 50 ? 80 : kg >= 25 ? 60 : kg >= 10 ? 40 : 20; }
+
+  /* ---- stats, level for level ---- */
+  function calc(bs, nature, evs, ivs, gen) {
+    var n = gen >= 3 ? (NATURE[nature] || [null, null]) : [null, null], out = {};
+    ['hp', 'atk', 'def', 'spa', 'spd', 'spe'].forEach(function (k) {
+      var b = bs[k], iv = ivs == null ? 31 : ivs, ev = evs[k] || 0, core = Math.floor((2 * b + iv + Math.floor(ev / 4)) * 100 / 100);
+      if (k === 'hp') { out.hp = core + 110; return; }
+      var mult = n[0] === k ? 1.1 : n[1] === k ? 0.9 : 1;
+      out[k] = Math.floor((core + 5) * mult);
+    });
+    return out;
+  }
+  function kindOf(attacks) {
+    var p = attacks.filter(function (a) { return a.cat === 'Physical'; }).length, s = attacks.length - p;
+    return !attacks.length ? 'support' : p && s ? 'mixed' : p ? 'physical' : 'special';
+  }
+  function spread(kind, bs) {
+    if (kind === 'physical') return {hp: 4, atk: 252, spe: 252};
+    if (kind === 'special') return {hp: 4, spa: 252, spe: 252};
+    if (kind === 'mixed') { var main = bs.spa >= bs.atk ? 'spa' : 'atk', o = {spe: 192}; o[main] = 252; o[main === 'spa' ? 'atk' : 'spa'] = 64; return o; }
+    var o2 = {hp: 252, spe: 4}; o2[bs.def <= bs.spd ? 'def' : 'spd'] = 252; return o2;
+  }
+  function naturesFor(kind, bs, gen) {
+    if (gen < 3) return ['—'];
+    if (kind === 'physical') return ['Adamant', 'Jolly'];
+    if (kind === 'special') return ['Modest', 'Timid'];
+    if (kind === 'mixed') return bs.spa >= bs.atk ? ['Mild', 'Rash', 'Hasty', 'Naive', 'Modest', 'Timid'] : ['Lonely', 'Naughty', 'Hasty', 'Naive', 'Adamant', 'Jolly'];
+    var lowDef = bs.def <= bs.spd ? 'def' : 'spd', drop = bs.atk <= bs.spa ? 'atk' : 'spa';
+    return Object.keys(NATURE).filter(function (k) { return NATURE[k][0] === lowDef && NATURE[k][1] === drop; }).concat(['Bold', 'Calm', 'Impish', 'Careful']).filter(function (x, i, a) { return a.indexOf(x) === i; });
+  }
+
+  /* ---- a combatant ---- */
+  function combatant(gen, species, o) {
+    o = o || {};
+    // no ability on record: the one that multiplies damage if the species has one, else its first
+    var sp = B.species(gen, species), all = B.abilities(gen, species) || [];
+    var abil = o.ability || all.filter(function (a) { return has(['Technician', 'Huge Power', 'Pure Power', 'Adaptability', 'Iron Fist', 'Skill Link'], a); })[0] || all[0] || null;
+    return {species: sp.name, types: sp.types, bs: sp.bs, ability: gen >= 3 ? abil : null, item: o.item || null, level: 100};
+  }
+  function attackMult(P, cat) {
+    var m = 1;
+    if (cat === 'Physical' && (P.ability === 'Huge Power' || P.ability === 'Pure Power')) m *= 2;
+    if (cat === 'Physical' && P.ability === 'Hustle') m *= 1.5;
+    if (P.item === 'Light Ball' && P.species === 'Pikachu') m *= 2;
+    return m;
+  }
+
+  /* ---- the field: the game's big fights, as one pool of opponents ---- */
+  function field(game, which) {
+    var key = 'field|' + game + '|' + which;
+    if (CACHE[key]) return CACHE[key];
+    var gen = GEN[game], trainers = ((BP.opponents || {})[game] || []).slice();
+    var isPost = function (t) { return /rematch|^Red$|^Steven$/.test(t.name); };
+    if (which === 'first') trainers = trainers.filter(function (t) { return !isPost(t); });
+    if (which === 'post') trainers = trainers.filter(isPost);
+    var mons = [];
+    trainers.forEach(function (t) { (t.party || []).forEach(function (p) { mons.push({species: p.species, moves: p.moves || [], ability: p.ability || null, trainer: t.name, level: p.level}); }); });
+    if (which === 'rival' || which === 'all+rival') {
+      if (which === 'rival') mons = [];
+      (FP.rival || []).forEach(function (sp) { try { mons.push({species: sp, moves: B.strongestSet(sp, game), ability: null, trainer: 'your rival', level: 100, engineSet: true}); } catch (e) {} });
+    }
+    var seen = {}, out = [];
+    mons.forEach(function (m) {
+      var k = m.species + '|' + (m.moves || []).slice().sort().join(',');
+      if (seen[k]) { if (seen[k].trainers.indexOf(m.trainer) < 0) seen[k].trainers.push(m.trainer); return; }
+      var X;
+      try { X = combatant(gen, m.species, {ability: m.ability}); } catch (e) { return; }
+      X.stats = calc(X.bs, null, {hp: 85, atk: 85, def: 85, spa: 85, spd: 85, spe: 85}, 31, gen);
+      X.moves = m.moves; X.trainers = [m.trainer]; X.key = k; X.weightkg = (FP.weight || {})[toId(m.species)] || 50;
+      X.attacks = (m.moves || []).map(function (n) { return info(gen, n); }).filter(isAttack);
+      X.physical = X.attacks.filter(function (a) { return a.cat === 'Physical'; }).length > X.attacks.length / 2;
+      seen[k] = X; out.push(X);
+    });
+    CACHE[key] = out;
+    return out;
+  }
+  function label(X) { return X.species + ' (' + X.trainers.join(', ') + ')'; }
+
+  /* ---- damage, as a share of the opponent's HP ---- */
+  function pct(gen, P, Pst, mi, X) {
+    var eff = B.effectiveness(gen, mi.type, X.types, X.ability);
+    if (!eff) return 0;
+    if (mi.fixed) return 100 * 100 / X.stats.hp;
+    var bp = mi.weight ? weightPower(X.weightkg) : mi.bp;
+    if (mi.name === 'Gyro Ball') bp = Math.min(150, Math.floor(25 * X.stats.spe / Math.max(1, Pst.spe)) + 1);
+    if (P.ability === 'Technician' && gen >= 4 && bp <= 60) bp *= 1.5;
+    if (P.ability === 'Iron Fist' && gen >= 4 && mi.punch) bp *= 1.2;
+    var stab = has(P.types, mi.type) ? (P.ability === 'Adaptability' ? 2 : 1.5) : 1;
+    var A = (mi.cat === 'Physical' ? Pst.atk : Pst.spa) * attackMult(P, mi.cat), D = mi.cat === 'Physical' ? X.stats.def : X.stats.spd;
+    var hits = P.ability === 'Skill Link' && mi.hits > 1 ? 5 : mi.hits;
+    var dmg = ((42 * bp * A / D) / 50 + 2) * stab * eff * 0.925 * hits;
+    return 100 * dmg / X.stats.hp;
+  }
+  function hitValue(gen, P, Pst, mi, X, w) {   // what one move is worth against one opponent, and why
+    var p = pct(gen, P, Pst, mi, X);
+    if (!p) return {pct: 0, v: 0};
+    var acc = Math.pow((mi.acc || 100) / 100 * (P.ability === 'Hustle' && mi.cat === 'Physical' ? 0.8 : 1), 1 + (w.reliable || 0));
+    var cost = mi.cost * ((mi.catchWord && mi.cost < 1) || mi.base === 'Hidden Power' ? 1 - 0.12 * (w.reliable || 0) : 1);
+    var first = mi.priority > 0 ? 1 : Pst.spe > X.stats.spe ? 1 : Pst.spe === X.stats.spe ? 0.92 : 0.85;
+    var hv = Math.min(p, 100) / 100 + (p >= 100 ? 0.25 * (w.pressure || 0) : 0);
+    return {pct: p, v: hv * acc * cost * first, first: first < 1};
+  }
+
+  /* ---- the team around the member ---- */
+  function teammates(game, species, override) {
+    var gen = GEN[game], team = (override || (FP.teams[game] || {}).members || []).filter(function (m) { return m.species !== species; }).slice(0, 5);
+    return team.map(function (m) {
+      var s = m.set || {}, moves = s.moves && s.moves.length ? s.moves : null, engineSet = false;
+      if (!moves) { try { moves = B.strongestSet(m.species, game); engineSet = true; } catch (e) { moves = []; } }
+      var T = combatant(gen, m.species, {ability: s.ability, item: s.item});
+      var atk = moves.map(function (n) { return info(gen, n); }).filter(isAttack), kind = kindOf(atk);
+      var nat = s.nature || naturesFor(kind, T.bs, gen)[0];
+      T.stats = calc(T.bs, nat, spread(kind, T.bs), 31, gen); T.moves = moves; T.attacks = atk; T.nature = nat; T.engineSet = engineSet; T.source = s.source || null;
+      return T;
+    });
+  }
+  function teamRead(game, P, mates, X0, w) {
+    var gen = GEN[game], types = B.TYPES, whole = mates.concat([P]);
+    var weak = {}, resist = {};
+    types.forEach(function (t) {
+      weak[t] = whole.filter(function (m) { return B.effectiveness(gen, t, m.types, m.ability) > 1; }).map(function (m) { return m.species; });
+      resist[t] = whole.filter(function (m) { return B.effectiveness(gen, t, m.types, m.ability) < 1; }).map(function (m) { return m.species; });
+    });
+    var holes = types.filter(function (t) { return weak[t].length >= 3 || (weak[t].length >= 2 && resist[t].length <= 1); });
+    var job = holes.filter(function (t) { return has(resist[t], P.species); });
+    var per = X0.map(function (X) {
+      var best = 0, by = null;
+      mates.forEach(function (T) { T.attacks.forEach(function (a) { var p = pct(gen, T, T.stats, a, X); if (p > best) { best = p; by = T.species + "'s " + a.name; } }); });
+      var threat = mates.filter(function (T) { return X.attacks.some(function (a) { return B.effectiveness(gen, a.type, T.types, T.ability) > 1; }); }).map(function (T) { return T.species; });
+      var intoP = X.attacks.length ? Math.max.apply(null, X.attacks.map(function (a) { return B.effectiveness(gen, a.type, P.types, P.ability); })) : 1;
+      var unanswered = best < 50, wall = intoP <= 0.5 && threat.length >= 2;
+      var wt = 1 + (unanswered ? 1.5 : 0) + (threat.length >= 3 ? 0.5 : 0) + (wall ? 0.5 : 0);
+      return {X: X, teamBest: best, teamBy: by, threat: threat, unanswered: unanswered, wall: wall, w: wt};
+    });
+    return {weak: weak, resist: resist, holes: holes, job: job, per: per,
+      unanswered: per.filter(function (r) { return r.unanswered; }), walls: per.filter(function (r) { return r.wall; })};
+  }
+
+  /* ---- a set, scored ---- */
+  function utilityOf(gen, P, Pst, mi, set, ctx, w) {
+    var u = UTIL[mi.name]; if (!u) return null;
+    var role = u[0], base = u[1], why = '';
+    var bulk = (P.bs.hp + (P.bs.def + P.bs.spd) / 2) / 2, bf = clamp(bulk / 85, 0.6, 1.6);
+    if (role === 'recovery') {
+      var v = base * bf * (0.6 + 0.8 * (w.sustain || 0));
+      if (mi.name === 'Rest' && !has(set, 'Sleep Talk')) v *= 0.8;
+      why = bf >= 1.1 ? 'a bulky body, so healing buys real time' : bf <= 0.8 ? 'a frail body: healing buys little' : 'average bulk';
+      return {role: role, v: v, why: why};
+    }
+    if (role === 'status') {
+      var v2 = base;
+      if (mi.name === 'Will-O-Wisp') { v2 = 3 + 8 * ctx.physFrac; why = Math.round(ctx.physFrac * 100) + '% of the field attacks physically'; }
+      else if (mi.name === 'Thunder Wave') { v2 = 2 + 6 * ctx.fasterFrac; why = Math.round(ctx.fasterFrac * 100) + '% of the field is faster'; }
+      else if (mi.name === 'Toxic') why = 'wears down what you can\'t hit hard';
+      else why = 'takes one opponent out of the fight';
+      v2 *= Math.pow((mi.acc || 100) / 100, 1 + (w.reliable || 0)) * (0.7 + 0.6 * (w.pressure || 0));
+      return {role: role, v: v2, why: why};
+    }
+    if (role === 'hazard') { if (mi.name === 'Stealth Rock' && gen < 4) return null; return {role: role, v: base * (0.7 + 0.6 * (w.pressure || 0)), why: 'chips everything that comes in'}; }
+    if (role === 'support') return {role: role, v: base * (mi.name === 'Taunt' || mi.name === 'Encore' ? 0.7 + 0.6 * (w.pressure || 0) : 1), why: ''};
+    return null;
+  }
+  // stats for a spread shape and nature (and one boost), and each move's value against each opponent at those stats:
+  // built once per read and looked up after, so scoring a set is a few array lookups
+  function statsOf(ctx, kind, nat, boost) {
+    var key = kind + '|' + nat + '|' + (boost || '');
+    if (ctx.st[key]) return ctx.st[key];
+    var st = calc(ctx.P.bs, nat, spread(kind, ctx.P.bs), 31, ctx.gen);
+    if (boost) {
+      var b = SETUP[boost], st2 = Object.assign({}, st), stage = function (n) { return n >= 6 ? 4 : (2 + n) / 2; };
+      Object.keys(b).forEach(function (k) { st2[k] = Math.floor(st[k] * stage(b[k])); });
+      st = st2;
+    }
+    return (ctx.st[key] = st);
+  }
+  function table(ctx, w, kind, nat, boost, mi) {
+    var key = (w.reliable || 0) + ',' + (w.pressure || 0) + '|' + kind + '|' + nat + '|' + (boost || '') + '|' + mi.name;
+    if (ctx.tab[key]) return ctx.tab[key];
+    var st = statsOf(ctx, kind, nat, boost), per = ctx.read.per, n = per.length, v = new Float64Array(n), p = new Float64Array(n), slow = new Uint8Array(n);
+    for (var i = 0; i < n; i++) { var h = hitValue(ctx.gen, ctx.P, st, mi, per[i].X, w); v[i] = h.v; p[i] = h.pct; slow[i] = h.first ? 1 : 0; }
+    return (ctx.tab[key] = {v: v, p: p, slow: slow, name: mi.name, type: mi.type});
+  }
+  // each opponent counts its best hit, plus a share of the best hit of another type: a second, different answer is what
+  // you fall back on when the first one meets an ability, a switch or a miss. Your pressure tendency ("versatility and
+  // another coverage option were weaker than making the opponent's decisions costly", D-017) shrinks the share
+  function backup(w) { return 0.3 - 0.2 * (w.pressure || 0); }
+  function reachOf(ctx, tabs, w) {
+    var per = ctx.read.per, tot = 0, lam = backup(w);
+    for (var i = 0; i < per.length; i++) {
+      var bv = 0, bj = -1, b2 = 0;
+      for (var j = 0; j < tabs.length; j++) if (tabs[j].v[i] > bv) { bv = tabs[j].v[i]; bj = j; }
+      if (bj >= 0) for (var k = 0; k < tabs.length; k++) if (tabs[k].type !== tabs[bj].type && tabs[k].v[i] > b2) b2 = tabs[k].v[i];
+      tot += per[i].w * (bv + lam * b2);
+    }
+    return 100 * tot / ctx.tw;
+  }
+  function score(ctx, moves, natureFix, w, keepPer) {
+    var gen = ctx.gen, P = ctx.P, mis = moves.map(function (n) { return info(gen, n); });
+    if (mis.some(function (m) { return !m; })) return null;
+    var attacks = mis.filter(isAttack), kind = kindOf(attacks), evs = spread(kind, P.bs);
+    var nats = natureFix ? [natureFix] : naturesFor(kind, P.bs, gen);
+    var setup = mis.filter(function (m) { return SETUP[m.name]; })[0];
+    // status moves don't depend on the nature: once per set
+    var utils = [], seen = {}, extra = 0;
+    mis.forEach(function (mi) {
+      if (SETUP[mi.name]) return;
+      var u = utilityOf(gen, P, null, mi, moves, ctx, w);
+      if (u && !seen[u.role]) { seen[u.role] = 1; u.move = mi.name; utils.push(u); }
+      else if (u && u.role === 'support' && (seen.support || 0) < 2) { seen.support = (seen.support || 0) + 1; u.move = mi.name; u.v *= 0.6; utils.push(u); }
+    });
+    if (attacks.some(function (a) { return a.priority > 0; })) extra += 3 * (w.priority || 0);
+    var flat = sum(utils.map(function (u) { return u.v; })) + extra;
+    var best = null;
+    nats.forEach(function (nat) {
+      var tabs = attacks.map(function (a) { return table(ctx, w, kind, nat, null, a); }), reach = reachOf(ctx, tabs, w), gain = 0;
+      if (setup && attacks.length) {
+        var tabs2 = attacks.map(function (a) { return table(ctx, w, kind, nat, setup.name, a); });
+        gain = Math.max(0, reachOf(ctx, tabs2, w) - reach) * (setup.name === 'Belly Drum' ? 0.35 : 0.5);
+      }
+      var total = reach + gain + flat;
+      if (!best || total > best.total) best = {nat: nat, tabs: tabs, reach: reach, gain: gain, total: total};
+    });
+    var u2 = utils.slice();
+    if (setup) u2.unshift({move: setup.name, role: 'setup', v: best.gain, why: 'after one ' + setup.name + ', its hits are worth ' + r1(best.gain * 2) + ' points more (half counted: it costs a turn)'});
+    var out = {moves: moves.slice(), nature: best.nat, evs: evs, stats: statsOf(ctx, kind, best.nat, null), kind: kind, reach: best.reach, utils: u2, extra: extra,
+      total: best.total, per: keepPer ? [] : null, hard: 0, reached: 0, walled: 0, by: {}, attacks: attacks.map(function (a) { return a.name; })};
+    ctx.read.per.forEach(function (r, i) {
+      var bv = 0, bm = null, bp = 0, slow = false, bt = null, second = null, sp2 = 0, sv2 = 0;
+      best.tabs.forEach(function (t) { if (t.v[i] > bv) { bv = t.v[i]; bm = t.name; bp = t.p[i]; slow = !!t.slow[i]; bt = t.type; } });
+      best.tabs.forEach(function (t) { if (t.type !== bt && t.v[i] > sv2) { sv2 = t.v[i]; second = t.name; sp2 = t.p[i]; } });
+      if (bp >= 100) out.hard++; if (bp >= 50) out.reached++; if (bp < 25) out.walled++;
+      if (bm) out.by[bm] = (out.by[bm] || 0) + 1;
+      if (out.per) out.per.push({r: r, move: bm, pct: bp, v: bv, slow: slow, second: second, pct2: sp2});
+    });
+    return out;
+  }
+
+  /* ---- the search ---- */
+  function candidates(ctx, must, banned, w) {
+    var gen = ctx.gen, learn;
+    try { learn = B.learnable(ctx.P.species, ctx.game); } catch (e) { learn = []; }
+    if (has(learn, 'Hidden Power')) HP_TYPES.forEach(function (t) { learn.push('Hidden Power ' + t); });
+    if (has(learn, 'Return')) learn = learn.filter(function (n) { return n !== 'Frustration'; });   // the same move; Return is the friendly one
+    learn = learn.filter(function (n) { return !has(banned, n) && !has(must, n); });
+    var atk = [], util = [];
+    learn.forEach(function (n) {
+      var mi = info(gen, n); if (!mi) return;
+      if (isAttack(mi)) { var s = score(ctx, [n], null, w); if (s) atk.push({n: n, mi: mi, v: s.total}); }
+      else if (UTIL[mi.name]) { var u = score(ctx, [n].concat(must.length ? must : []), null, w); if (u) util.push({n: n, v: u.total}); }
+    });
+    atk.sort(function (a, b) { return b.v - a.v; }); util.sort(function (a, b) { return b.v - a.v; });
+    var byType = {}, keep = [];
+    atk.forEach(function (a) {
+      var k = a.mi.type + (a.mi.base === 'Hidden Power' ? '-hp' : '');
+      byType[k] = (byType[k] || 0) + 1;
+      if (byType[k] <= 2 || (a.mi.priority > 0 && byType[k] <= 3)) keep.push(a.n);
+    });
+    var hp = keep.filter(function (n) { return /^Hidden Power /.test(n); });
+    if (hp.length > 3) keep = keep.filter(function (n) { return !/^Hidden Power /.test(n) || hp.indexOf(n) < 3; });
+    keep = keep.slice(0, 14);
+    return keep.concat(util.slice(0, 6).map(function (u) { return u.n; }));
+  }
+  function combos(pool, k) {
+    var out = [], cur = [];
+    (function rec(i) {
+      if (cur.length === k) { out.push(cur.slice()); return; }
+      for (var j = i; j < pool.length; j++) { cur.push(pool[j]); rec(j + 1); cur.pop(); }
+    })(0);
+    return out;
+  }
+  function search(ctx, must, banned, w, natureFix, keep) {
+    var free = 4 - must.length, pool = candidates(ctx, must, banned, w);
+    if (free <= 0) return [score(ctx, must.slice(0, 4), natureFix, w, true)];
+    var hpCount = function (s) { return s.filter(function (n) { return /^Hidden Power/.test(n); }).length; };   // one Hidden Power per Pokémon
+    var sets = combos(pool, Math.min(free, pool.length)).map(function (c) { return must.concat(c); }).filter(function (s) { return hpCount(s) <= 1; });
+    if (!sets.length) sets = [must.slice()];
+    var stage1 = sets.map(function (s) { var r = score(ctx, s, natureFix || null, w); return r; }).filter(Boolean);
+    stage1.sort(function (a, b) { return b.total - a.total; });
+    var out = stage1.slice(0, keep || 8).map(function (s) { return score(ctx, s.moves, natureFix, w, true); });
+    out.sort(function (a, b) { return b.total - a.total; });
+    return out;
+  }
+
+  /* ---- the whole read ---- */
+  function context(opts) {
+    // the team: the one you pass (your team as saved in the app), else the canon register's six (fit.json)
+    var game = opts.game, gen = GEN[game], team = opts.team || ((FP.teams[game] || {}).members || []);
+    var cur = team.filter(function (m) { return m.species === opts.species; })[0], s = (cur && cur.set) || {};
+    var P = combatant(gen, opts.species, {ability: opts.ability || s.ability, item: opts.item || s.item});
+    var mates = teammates(game, opts.species, team);
+    var X0 = field(game, opts.field || 'all');
+    var ctx = {game: game, gen: gen, P: P, mates: mates, X0: X0, current: s};
+    ctx.read = teamRead(game, P, mates, X0, opts.weights || {});
+    ctx.tw = Math.max(1e-9, sum(ctx.read.per.map(function (r) { return r.w; }))); ctx.tab = {}; ctx.st = {};
+    ctx.physFrac = X0.filter(function (X) { return X.physical; }).length / Math.max(1, X0.length);
+    var st0 = calc(P.bs, null, spread('special', P.bs), 31, gen);
+    ctx.fasterFrac = X0.filter(function (X) { return X.stats.spe > st0.spe; }).length / Math.max(1, X0.length);
+    return ctx;
+  }
+  function itemFor(set, P, gen) {
+    if (P.species === 'Pikachu') return 'Light Ball';
+    if (gen < 3) return 'Leftovers';
+    var recov = set.utils.some(function (u) { return u.role === 'recovery'; });
+    if (recov || set.attacks.length <= 2) return 'Leftovers';
+    if (gen >= 4) return 'Life Orb';
+    var stab = set.attacks.map(function (n) { return info(gen, n); }).filter(function (m) { return has(P.types, m.type); })[0];
+    return stab ? TYPE_ITEM[stab.type] : 'Leftovers';
+  }
+  function jobs(set) {   // what each move does: the opponents it's the set's best hit on
+    var out = {};
+    set.moves.forEach(function (m) { out[m] = {all: [], unanswered: [], hard: 0}; });
+    (set.per || []).forEach(function (p) {
+      if (!p.move || p.pct < 50) return;
+      var j = out[p.move]; j.all.push(p); if (p.r.unanswered) j.unanswered.push(p); if (p.pct >= 100) j.hard++;
+    });
+    return out;
+  }
+  function diff(a, b) {   // what set a reaches (2HKO level for level) that b doesn't, and back
+    var key = function (p) { return p.r.X.key; }, ga = {}, gb = {};
+    (a.per || []).forEach(function (p) { if (p.pct >= 50) ga[key(p)] = p; });
+    (b.per || []).forEach(function (p) { if (p.pct >= 50) gb[key(p)] = p; });
+    return {gains: Object.keys(ga).filter(function (k) { return !gb[k]; }).map(function (k) { return ga[k]; }),
+      loses: Object.keys(gb).filter(function (k) { return !ga[k]; }).map(function (k) { return gb[k]; })};
+  }
+  function advise(opts) {
+    var w = opts.weights || {}, ctx = context(opts), gen = ctx.gen;
+    var must = (opts.must || []).filter(Boolean), banned = (opts.rejected || []).concat(opts.banned || []);
+    var natFix = opts.nature || null;
+    var top = search(ctx, must, banned, w, natFix, 10), fit = top[0];
+    if (!fit) return null;
+    fit.item = itemFor(fit, ctx.P, gen); fit.jobs = jobs(fit);
+    var out = {game: ctx.game, gen: gen, species: ctx.P.species, P: ctx.P, field: {size: ctx.X0.length, which: opts.field || 'all',
+      trainers: ctx.X0.reduce(function (a, X) { X.trainers.forEach(function (t) { if (a.indexOf(t) < 0) a.push(t); }); return a; }, [])},
+      read: ctx.read, mates: ctx.mates, fit: fit, must: must, weights: w, ability: ctx.P.ability, rejected: opts.rejected || [], backup: backup(w)};
+    // the set it has now
+    var cur = (ctx.current.moves || []).filter(function (m) { return info(gen, m); });
+    if (cur.length) {
+      out.yours = score(ctx, cur, ctx.current.nature || null, w, true); out.yours.jobs = jobs(out.yours);
+      out.yours.natureGiven = !!ctx.current.nature;
+      out.yoursBestNature = ctx.current.nature ? score(ctx, cur, null, w, true) : out.yours;
+      out.vs = diff(fit, out.yours);
+    }
+    // each must-have: free, or what it costs
+    out.verdicts = must.map(function (m) {
+      var others = must.filter(function (x) { return x !== m; }), alt = search(ctx, others, banned.concat([m]), w, natFix, 3)[0];
+      var cost = alt ? alt.total - fit.total : 0;   // what keeping it costs: the best set without it, minus the fit
+      var hw = (FP.how[ctx.game] || {})[ctx.P.species] || {};
+      return {move: m, cost: cost, without: alt, d: alt ? diff(fit, alt) : null, how: hw[m] || (/^Hidden Power /.test(m) ? hw['Hidden Power'] : null) || null};
+    });
+    // other good sets
+    out.alternatives = top.slice(1).filter(function (s) { return s.moves.slice().sort().join() !== fit.moves.slice().sort().join(); }).slice(0, 3).map(function (s) {
+      return {set: s, in: s.moves.filter(function (m) { return !has(fit.moves, m); }), out: fit.moves.filter(function (m) { return !has(s.moves, m); }), d: diff(s, fit), delta: s.total - fit.total};
+    });
+    // without your style
+    var zero = {};
+    var plain = search(ctx, must, banned, zero, natFix, 3)[0];
+    if (plain && plain.moves.slice().sort().join() !== fit.moves.slice().sort().join()) out.plain = plain;
+    // the moves you ruled out: what the best set would be with them back in (the price of the call, or none)
+    if ((opts.rejected || []).length) {
+      var back = search(ctx, must, opts.banned || [], w, natFix, 1)[0];
+      if (back) out.reconsider = {set: back, back: back.moves.filter(function (m) { return has(opts.rejected, m); }), delta: back.total - fit.total, d: diff(back, fit)};
+    }
+    // egg moves worth breeding for
+    var eggs = ((FP.eggs[ctx.game] || {})[ctx.P.species] || []).filter(function (e) { return !has(fit.moves, e) && !has(banned, e) && info(gen, e) && (isAttack(info(gen, e)) || UTIL[e] || SETUP[e]); });
+    out.eggs = eggs.map(function (e) {
+      if (must.length >= 4) return null;
+      var s = search(ctx, must.concat([e]), banned, w, natFix, 2)[0];
+      return s ? {move: e, set: s, delta: s.total - fit.total, d: diff(s, fit)} : null;
+    }).filter(Boolean).sort(function (a, b) { return b.delta - a.delta; });
+    out.how = Object.assign({}, (FP.how[ctx.game] || {})[ctx.P.species] || {});
+    if (out.how['Hidden Power']) HP_TYPES.forEach(function (t) { out.how['Hidden Power ' + t] = out.how['Hidden Power ' + t] || out.how['Hidden Power']; });
+    return out;
+  }
+  function learnables(game, species) {   // every move it can know in that game, Hidden Power by type
+    var L = []; try { L = B.learnable(species, game).slice(); } catch (e) { L = []; }
+    if (has(L, 'Hidden Power')) { L = L.filter(function (n) { return n !== 'Hidden Power'; }); HP_TYPES.forEach(function (t) { L.push('Hidden Power ' + t); }); }
+    return L.sort();
+  }
+  function roleOf(name) { return SETUP[name] ? 'setup' : UTIL[name] ? UTIL[name][0] : null; }
+  return {init: init, ready: ready, advise: advise, field: field, info: info, isAttack: isAttack, label: label, learnables: learnables, roleOf: roleOf,
+    NATURE: NATURE, STAT_WORD: STAT_WORD, GEN: GEN};
+})();
+</script>

@@ -33,6 +33,8 @@ live.
     biology.json, dossiers.json, ecology.json, ecotypes.json, ranges.json   Field Biology (app/biology_pack.py)
     organism.json  every species as an animal, each game's TMs and HMs, the characteristics and natures' flavours, the
                    organism rules (app/organism_pack.py, after Field Biology; docs/ORGANISM.md)
+    fit.json       the Fit Lab: your style read from your own past sets (fit/style.py), the six teams, the rival, how each
+                   companion learns each move in its game, egg moves, weights (app/fit_pack.py, last; docs/FIT_LAB.md)
 
     python3 -I app/export.py               # writes engine/app/data/*.json and prints their sizes
 """
@@ -394,6 +396,8 @@ def main(breeder=False):
     room_pack.main()
     import breeder_pack                  # seconds since the search moved to breeding/stock.py; --breeder is kept, unneeded
     breeder_pack.main()
+    import fit_pack                      # the Fit Lab: your style from your own sets, the teams, how each learns each move (after battle, breeding, organism)
+    fit_pack.main()
     import fresh                         # the fresh start (D-078): the personal layer out of every pack, while it's on
     for name, gone in fresh.apply().items():
         print(f"fresh start: {name}: " + (", ".join(f"{k} {v}" for k, v in gone.items() if v) or "nothing personal"))

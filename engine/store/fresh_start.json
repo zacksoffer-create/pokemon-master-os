@@ -15,6 +15,7 @@
     "arena.json": "your journey teams and their Legends entries (sixvsix/cli/arena-pack.mjs reads this file)",
     "capability.json": "nothing: its world records name the old Pokémon by id, so with those Pokémon hidden the records match no one (and come back with them)",
     "breeder.json": "nothing (it is every line's egg moves, not your records)",
+    "fit.json": "nothing: the Fit Lab reads your style from your past sets because you asked it to (D-085); it fits a member into your team as saved in the app, and shows the canon register's six only for a game with no team saved, labelled as from before the fresh start",
     "sheet tabs": "rows in My Pokémon, My Builds, My Teams, My Gear, My Artwork, Arena and Journal dated before 'since'"
   }
 }
